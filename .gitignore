@@ -1,0 +1,11 @@
+/dist/
+/.agents/
+/.codex/
+/.aws/
+/.vs/
+/bin/
+/obj/
+.env
+.env.*
+*.user
+*.suo
