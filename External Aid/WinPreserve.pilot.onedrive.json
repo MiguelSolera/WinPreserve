@@ -1,0 +1,142 @@
+{
+  "schema_version": "0.2",
+  "category": "startup",
+  "catalog_version": "0.1",
+  "review_date": "2026-11-29",
+  "optimizations": [
+    {
+      "id": "onedrive-startup",
+      "name": {
+        "es": "Inicio automático de OneDrive",
+        "en": "OneDrive automatic startup"
+      },
+      "description": {
+        "es": "Controla si OneDrive se inicia al iniciar sesión. Desactivarlo puede retrasar la sincronización hasta abrir OneDrive.",
+        "en": "Controls whether OneDrive launches at sign-in. Disabling it may delay synchronization until OneDrive is opened."
+      },
+      "category": "startup",
+      "implementation_ref": {
+        "rule_id": "onedrive-startup",
+        "revision": null
+      },
+      "compatibility": {
+        "windows_versions": [
+          "Windows 11"
+        ],
+        "builds": [],
+        "editions": [],
+        "architectures": [],
+        "applications": [
+          "OneDrive desktop sync app"
+        ],
+        "permissions": [
+          "Current interactive user; no elevation assumed"
+        ],
+        "policy_constraints": [
+          "Do not override administrative policies; exclude unknown or managed settings."
+        ],
+        "applicability_check": {
+          "description": "Confirm installed sync client and an unambiguous current-user startup registration supported by the reviewed engine. Exclude missing, ambiguous or managed registrations.",
+          "powershell": null,
+          "execution_context": "current_user"
+        }
+      },
+      "detection": {
+        "description": "Read effective startup enabled/disabled status using the existing reviewed engine rule; compare with Windows Startup apps. A Run value alone is not sufficient.",
+        "powershell": null,
+        "execution_context": "current_user"
+      },
+      "recommendation": {
+        "criterion": "Recommend only if startup is enabled and the user explicitly confirms automatic synchronization is unnecessary; disabled is correct. Unknown preference must not trigger bulk changes. Exclude backup-dependent or unknown dependency cases from automatic changes.",
+        "requires_individual_consent": true
+      },
+      "optimization": {
+        "description": "Disable only the verified current-user OneDrive startup entry. Do not terminate processes, unlink accounts, change folder backup, sync policies, updates or remove files.",
+        "powershell": null,
+        "execution_context": "current_user"
+      },
+      "restoration": {
+        "capture": {
+          "description": "Persist exact startup representation, existence, value type and raw data for every touched field, registration identity and user scope locally before changes.",
+          "powershell": null,
+          "execution_context": "current_user"
+        },
+        "restore": {
+          "description": "Restore only captured fields exactly, including original absence; stop if identity or policy changed or safe restoration is uncertain.",
+          "powershell": null,
+          "execution_context": "current_user"
+        },
+        "preserve_missing_values": true,
+        "snapshot_scope": "Per device, user and rule; preserve original baseline across analyses while changed."
+      },
+      "verification": {
+        "description": "Re-read effective startup status and compare raw state with snapshot after restoration; verify sign-in behavior experimentally and confirm unrelated settings remain unchanged.",
+        "powershell": null,
+        "execution_context": "current_user"
+      },
+      "settings_access": {
+        "uri": null,
+        "manual_path": "Windows Settings > Apps > Startup > Microsoft OneDrive (if listed); OneDrive notification icon > Settings > Sync and back up > Preferences."
+      },
+      "benefits": [
+        {
+          "type": "cpu",
+          "description": "Potential reduction in startup work when OneDrive does not launch; no measured effect for this rule.",
+          "evidence": "hypothesis"
+        },
+        {
+          "type": "network",
+          "description": "Potential delay of synchronization traffic until OneDrive starts; not a guaranteed reduction in total traffic.",
+          "evidence": "hypothesis"
+        }
+      ],
+      "consequences": [
+        "Automatic synchronization and folder backup may be delayed until OneDrive starts; do not apply where needed."
+      ],
+      "dependencies": [
+        "OneDrive sync client; Windows startup registration; user synchronization and backup needs."
+      ],
+      "risks": [
+        "Delayed cloud copies or stale files; administrative policy or alternate launch mechanisms may invalidate detection."
+      ],
+      "sources": [
+        {
+          "url": "https://support.microsoft.com/en-gb/windows/experience/startup-boot/configure-startup-applications-in-windows",
+          "title": "Configure Startup applications in Windows",
+          "accessed_on": "2026-11-29",
+          "supports": [
+            "Manual startup controls",
+            "General startup performance rationale"
+          ]
+        },
+        {
+          "url": "https://support.microsoft.com/en-gb/onedrive/how-to-access-onedrive-settings?nochrome=true",
+          "title": "How to access OneDrive settings",
+          "accessed_on": "2026-11-29",
+          "supports": [
+            "OneDrive startup preferences",
+            "Backup and account dependencies"
+          ]
+        },
+        {
+          "url": "https://support.microsoft.com/en-us/onedrive/onedrive-won-t-start",
+          "title": "OneDrive won’t start",
+          "accessed_on": "2026-11-29",
+          "supports": [
+            "Administrative policy constraints",
+            "Synchronization consequences"
+          ]
+        }
+      ],
+      "validation": {
+        "documentation": "pending",
+        "implementation": "pending",
+        "experimental": "pending",
+        "tested_environments": [],
+        "limitations": [
+          "Official sources establish manual controls, not the precise programmatic representation. Existing engine code was not available for review. PowerShell intentionally null pending review. No Windows tests performed. Confirm actual engine rule ID and revision before binding."
+        ]
+      }
+    }
+  ]
+}

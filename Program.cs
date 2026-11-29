@@ -15,11 +15,16 @@ internal sealed class ReportWindow : Window
     private static readonly Brush Line = Brushes.Gainsboro;
     private ContentControl body;
     private Button info;
-    private StackPanel dashboard;
+    private TabControl dashboard;
 
     [STAThread]
-    private static void Main()
+    private static void Main(string[] args)
     {
+        if (args.Length > 0)
+        {
+            OptimizationConsole.Run(args);
+            return;
+        }
         new Application().Run(new ReportWindow());
     }
 
@@ -34,6 +39,12 @@ internal sealed class ReportWindow : Window
         FontFamily = new FontFamily("Segoe UI");
         Background = Brushes.WhiteSmoke;
         BuildPage(false);
+        Activated += delegate
+        {
+            var optimization = dashboard.SelectedContent as OptimizationPanel;
+            if (optimization != null && body.Content == dashboard)
+                optimization.Refresh();
+        };
         PreviewKeyDown += delegate(object sender, KeyEventArgs args)
         {
             if (args.Key == Key.Escape && body.Content != dashboard)
@@ -46,6 +57,7 @@ internal sealed class ReportWindow : Window
 
     private void BuildPage(bool showAbout, bool focusLanguage = false)
     {
+        int selectedTab = dashboard == null ? 0 : dashboard.SelectedIndex;
         int build;
         string windows = Scan.WindowsLabel(out build);
         var page = new StackPanel();
@@ -71,10 +83,21 @@ internal sealed class ReportWindow : Window
         DockPanel.SetDock(controls, Dock.Right);
         header.Children.Add(controls);
         header.Children.Add(IconRow("\uEA18", Text("WinPreserve", 26, Brushes.Black, true),
-            Text(Strings.Get("Tu Windows. Tú eliges."), 14, Muted)));
+            Text(Strings.Get("Tu ordenador. Tus recursos. Tu privacidad."), 14, Muted)));
         page.Children.Add(header);
 
-        dashboard = BuildDashboard(build, new IFeatureModule[] { new WordPadModule() });
+        dashboard = new TabControl();
+        dashboard.Items.Add(new TabItem
+        {
+            Header = Strings.Get("Funcionalidades"),
+            Content = BuildDashboard(build, new IFeatureModule[] { new WordPadModule() })
+        });
+        dashboard.Items.Add(new TabItem
+        {
+            Header = Strings.Get("Optimización"),
+            Content = new OptimizationPanel()
+        });
+        dashboard.SelectedIndex = selectedTab;
         body.Content = dashboard;
         page.Children.Add(body);
         Content = new ScrollViewer
