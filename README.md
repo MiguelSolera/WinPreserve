@@ -1,35 +1,17 @@
 # WinPreserve
 
-Your computer. Your resources. Your privacy.
+WinPreserve conserva las pestañas **Funcionalidades** y **Optimización** y el selector de idioma.
 
-WinPreserve es un proyecto de código abierto para conservar funcionalidades que Windows retira. Detecta las que están amenazadas y ofrece vías de preservación, restauración o sustitución cuando hay una opción verificada para el equipo.
+**Funcionalidades** identifica WordPad según la versión de Windows y ofrece sus alternativas. Consulta las páginas de Microsoft Learn sobre [funciones retiradas](https://learn.microsoft.com/windows/whats-new/removed-features) y [funciones en desuso](https://learn.microsoft.com/en-us/windows/whats-new/deprecated-features) al arrancar y una vez por hora mientras la ventana está abierta. La app guarda una huella del texto y los validadores HTTP disponibles para comparar revisiones. Un cambio en el texto se muestra como novedad de la documentación. El catálogo local sigue decidiendo qué retiradas se pueden mostrar para el equipo.
 
-## Primer módulo · WordPad
+**Optimización** muestra 10 ajustes en **Esencial** y 20 en **Avanzadas**. **Analizar equipo** comprueba los ajustes locales en modo de solo lectura. **Configuración** abre la página de Windows o Edge para el ajuste manual. Cuando está disponible, **Leer en pantalla** comprueba el control enfocado en español o inglés. Si falta información, la fila muestra **No verificado** o indica que el ajuste se administra por aplicación.
 
-WordPad es el único módulo de esta primera versión. El panel lee la compilación de Windows del equipo y comprueba si WordPad está presente en versiones anteriores de Windows 11. Desde 24H2 indica su retirada.
+El carrusel conserva las mediciones de CPU, RAM, disco y red durante la sesión. Cada gráfica aparece con la primera muestra y se actualiza hasta completar la media de 10 segundos. Al volver de Configuración, se añade una comparación si WinPreserve confirma un cambio en un ajuste que puede leer.
 
-**Ver opciones** muestra LibreOffice Writer, Apache OpenOffice Writer y el editor integrado, en orden recomendado para editar RTF. Puedes instalar los dos primeros con WinGet tras confirmar la acción o abrir la página oficial de descarga. El editor integrado funciona sin conexión y guarda copias. Algunos formatos avanzados pueden cambiar al guardar.
+## Compilar
 
-## Optimización
+En Windows de 64 bits, ejecuta `powershell -NoProfile -ExecutionPolicy Bypass -File .\build.ps1`. El script genera `dist\WinPreserve.exe` y un ZIP con el ejecutable y la licencia.
 
-La pestaña **Optimización** revisa el equipo al abrirse. **Optimizar todo** reúne las acciones disponibles, **Por secciones** las filtra por categoría y **Personalizada** muestra los ajustes compatibles cuyo estado puede determinarse. **Correcto** y **Optimización recomendada** describen el estado actual. **Restaurar** aparece en una ficha si el valor difiere del original registrado.
-
-**PowerShell** muestra dentro de WinPreserve una orden copiable que usa el mismo motor que la interfaz. Antes de aplicar un cambio, ese motor vuelve a comprobar el estado y pide confirmación.
-
-Las reglas de inicio comprueban las [entradas del usuario](https://learn.microsoft.com/en-us/windows/win32/setupapi/run-and-runonce-registry-keys) reconocidas de OneDrive y Teams, incluido Teams clásico. La aplicación conserva la restauración de las directivas de Edge guardadas con versiones anteriores.
-
-El análisis guarda los valores originales de las entradas compatibles. Al regresar a WinPreserve se vuelve a consultar su estado, y los análisis posteriores conservan la instantánea. **Restaurar configuración** comprueba si hay cambios antes de ofrecer la restauración. Seguridad, actualizaciones y recuperación quedan fuera del conjunto de acciones.
-
-## Probar en Windows
-
-La interfaz está disponible en español e inglés. El selector de la esquina superior derecha usa inicialmente el idioma de Windows si está disponible, e inglés en los demás casos. El distintivo de al lado indica la región configurada en Windows.
-
-Tras compilar, abre `dist\WinPreserve.exe` directamente. Si obtienes un ZIP de una publicación, extráelo primero. El paquete incluye `Install.cmd` para agregar un acceso directo al menú Inicio. Para quitar esa instalación, elimina la carpeta `%LOCALAPPDATA%\Programs\WinPreserve` y el acceso directo `WinPreserve.lnk` de la carpeta `shell:programs`.
-
-## Compilar y contribuir
-
-En Windows de 64 bits, ejecuta `powershell -NoProfile -ExecutionPolicy Bypass -File .\build.ps1`. El script utiliza el compilador de .NET Framework incluido en Windows y genera el ejecutable y el ZIP en `dist`.
-
-Puedes proponer una funcionalidad, compartir el resultado de una prueba en otra compilación de Windows o aportar un módulo. Consulta la [guía de contribución](CONTRIBUTING.md).
+Para proponer o verificar un ajuste, consulta la [guía de contribución](CONTRIBUTING.md).
 
 [Licencia MIT](LICENSE).
