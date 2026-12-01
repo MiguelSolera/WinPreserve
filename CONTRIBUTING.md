@@ -1,51 +1,28 @@
-# Contribuir a WinPreserve
+﻿# Contribuir a WinPreserve
 
-Puedes contribuir documentando una preferencia del catálogo, compartiendo una prueba de compatibilidad o enviando un cambio de código.
+Puedes ayudar probando la app, proponiendo un ajuste de Windows, mejorando una traducción o enviando un cambio de código. Si quieres conocer el objetivo del proyecto y la idea detrás de sus dos modos, consulta [DESARROLLO.md](DESARROLLO.md).
 
-## Verificar una preferencia
+## Compartir una prueba
 
-1. Localiza el ajuste en el catálogo interno y documenta el control, su alcance y la fuente primaria.
-2. Acredita la detección de solo lectura, los formatos compatibles, las directivas que bloquean el cambio y la recuperación exacta del valor o de su ausencia.
-3. Vincula la implementación revisada en [OptimizationCatalog.cs](OptimizationCatalog.cs). Los comandos de las fichas de investigación sirven de referencia.
-4. Compila y registra los resultados de pruebas simuladas. Las pruebas funcionales necesitan un entorno aislado autorizado. Indica las compilaciones probadas y las limitaciones.
+WinPreserve se ha desarrollado y probado en Windows 11. Las pruebas en distintas versiones, ediciones y configuraciones ayudan a saber qué opciones tienen sentido en cada equipo. Sirve tanto confirmar que algo funciona como contar que una opción falta, se comporta de otra manera o causa un problema.
 
-## Comunicar un resultado de prueba
+Usa la [plantilla para compartir una prueba](.github/ISSUE_TEMPLATE/report-test.md) e incluye, si puedes:
 
-Para verificar una optimización, localiza su identificador en [optimization-catalog.json](optimization-catalog.json). Documenta versiones y ediciones compatibles, una fuente primaria, cómo detectar el estado y aplicar el cambio, cómo guardar y recuperar el valor original y qué efectos puede tener. Indica si el beneficio es de privacidad o si se ha medido un ahorro de recursos. Solo las reglas con una implementación revisada se registran en [OptimizationCatalog.cs](OptimizationCatalog.cs) y pueden ejecutarse desde la interfaz.
+1. La edición, versión y compilación de Windows que muestra `winver`, y la versión de WinPreserve que usaste.
+2. La función o el ajuste que probaste, los pasos que seguiste, qué esperabas y qué ocurrió.
+3. Si cambiaste algo, el efecto que observaste en el uso diario y si pudiste recuperar el estado anterior. Si mediste el rendimiento, indica cómo hiciste la comparación.
 
-Para traducir textos de la aplicación, incorpora las cadenas al diccionario de [Strings.cs](Strings.cs) y usa `Strings.Get` al mostrarlas.
+Antes de compartir capturas o informes, revisa que no incluyan nombres de usuario, rutas personales ni otros datos privados.
 
-## Piloto de intercambio · OneDrive
+## Proponer una opción
 
-La [ficha de OneDrive v0.3](External%20Aid/WinPreserve.pilot.onedrive.v0.3.json) valida contra el [esquema v0.3](External%20Aid/WinPreserve.schema.v0.3.json), incluido el formato de fechas y URI. El ejecutable incorpora esa versión como recurso. El adaptador exige un único elemento con `id` e `implementation_ref.rule_id` iguales a `onedrive-startup` y dos traducciones completas. Solo importa el nombre y la descripción. La regla preexistente autoriza y ejecuta cambios desde C#, y proporciona el enlace a Configuración. Los datos de revisión y de entornos probados quedan en la ficha como documentación.
+Usa la [plantilla para proponer una funcionalidad](.github/ISSUE_TEMPLATE/propose-feature.md). Explica qué problema quieres resolver, qué ajuste, restauración o alternativa propones y en qué versión de Windows lo has visto. Incluye la documentación original si la tienes.
 
-### Prueba reproducible
+Todas las opciones propuestas merecen investigarse. El objetivo es que WinPreserve muestre las que correspondan a la versión de Windows de cada equipo. El **modo sencillo** priorizará las que más mejoren el rendimiento con menos impacto en el uso diario. Las demás opciones aplicables quedarán en el **modo avanzado**. Por ejemplo, desactivar el micrófono iría en el avanzado porque podrías necesitarlo más adelante y olvidar por qué dejó de funcionar.
 
-Compila con `build.ps1` y ejecuta `& '.\External Aid\Test-OneDrivePilot.ps1'` desde PowerShell con Python y el paquete `jsonschema` disponibles. La prueba valida el esquema y la ficha, comprueba que un identificador ajeno se rechaza y que los campos PowerShell de referencia no alteran el enlace. También verifica el uso del texto en español e inglés.
+## Aportaciones técnicas
 
-El ciclo de escritura se prueba compilando el código de inicio contra claves temporales de HKCU y simulando la compilación y la presencia del ejecutable. Pasaron los casos de Windows incompatible, cliente o destino ausente, estado de inicio indeterminado y directiva reconocida. Pasaron también el cambio externo seguido de un nuevo análisis, el bloqueo de la restauración tras aparecer una directiva, la desactivación de la entrada de inicio y la restauración del tipo, texto sin expandir, bytes y ausencia original. Un valor vecino de control se conservó. La prueba elimina las claves temporales al terminar.
-
-### Alcance y decisiones de esquema
-
-- La revisión de compatibilidad se limita a Windows 11 cliente, instalaciones y entradas de inicio reconocidas, los formatos de aprobación admitidos y las ubicaciones de directivas y registros alternativos que consulta el motor. La ficha no habilita otras plataformas. Las combinaciones de edición, arquitectura y versión de OneDrive siguen pendientes de pruebas con sesiones reales.
-- El ensayo no cierra sesión ni mide rendimiento, sincronización o copias en la nube. Las tareas o vías alternativas de inicio fuera de las ubicaciones verificadas quedan por investigar. Aplicar el cambio requiere seleccionar OneDrive o confirmar su acción individual.
-- El esquema v0.3 distingue las pruebas aisladas, funcionales y de inicio de sesión mediante `tested_environments[].test_type`. La ficha piloto mantiene vacía la lista de entornos estructurados.
-- El esquema v0.3 exige `validation.reviewed_engine_revision` cuando la revisión de la implementación figura como aprobada. En la ficha piloto ese campo sigue siendo `null` y la revisión sigue pendiente. Si se automatiza la publicación, queda por comprobar que esa revisión coincida con la del motor. La autorización de la regla y la instantánea de cada usuario pertenecen al motor.
-
-## Alcance de la optimización
-
-La revisión `scope.2` limita el [catálogo interno](optimization-catalog.json) a 58 preferencias candidatas en las nueve categorías acordadas. Las fichas de investigación de `External Aid` se conservan como antecedentes. El catálogo anterior de telemetría queda fuera del ejecutable.
-
-Se retiran los diagnósticos opcionales, el seguimiento de inicio de aplicaciones, el identificador publicitario, la voz en línea y el acceso a diagnósticos de aplicaciones por sus efectos en resolución de problemas, historial, identidad publicitaria, dictado o aplicaciones dependientes. También se retiran la sincronización y el inicio automático de OneDrive, el inicio automático de Teams, el impulso de inicio y el segundo plano de Edge por sus efectos en las copias y sincronización, avisos, tiempo de apertura o extensiones. Las reglas retiradas que llegaron a modificar preferencias conservan su vía de restauración. Los comandos copiados anteriormente ya no permiten aplicar esos cambios con esta revisión.
-
-En Telemetría y privacidad quedan tres candidatas para verificación: diagnóstico de escritura, experiencias personalizadas y solicitudes de comentarios. El código también conserva pruebas de sugerencias de Configuración, sincronización del portapapeles y los dos ámbitos de búsqueda en la nube. El octavo control simulado, acceso a diagnósticos de aplicaciones, queda solo para recuperar copias antiguas.
-
-Ejecuta `& '.\External Aid\Test-TelemetryPrivacy.ps1'` con Python y `jsonschema` disponibles. El ensayo verifica el catálogo, los enlaces a las reglas, el modo de restauración de Edge y la lógica reversible con un almacén en memoria. El ensayo no instancia WinPreserve ni usa el Registro.
-
-### Análisis y aportaciones de compatibilidad
-
-Las comprobaciones de optimización empiezan tras la acción **Analizar equipo**. Durante esa sesión, el regreso a la ventana actualiza las observaciones por la misma vía de solo lectura. Las operaciones de escritura usan una vía separada y verifican la preferencia después del cambio. La copia original se guarda antes de la primera escritura y no se sustituye en análisis posteriores.
-
-El informe local v0.1 marca por separado `detected`, `change_verified` y `restoration_verified`. Las dos últimas indican la relectura de una preferencia después de una operación efectuada desde la interfaz. Una lectura aislada no acredita el comportamiento de Windows. Cuando exista un canal de recepción, las aportaciones deberán validarse y revisarse antes de incorporarlas al catálogo. La evidencia validada podrá evitar comprobaciones de compatibilidad redundantes. La lectura del valor actual, la revisión de directivas y la conservación del original deberán seguir siendo locales.
-
-Ejecuta `winver` y anota la edición, la versión y la compilación de Windows. Indica qué función probaste, qué mostró WinPreserve y qué esperabas ver. Si añades capturas o registros, elimina nombres de usuario, rutas personales y otros datos privados.
+- Si el ajuste ya existe en [`optimization-catalog.json`](optimization-catalog.json), incluye su identificador. Documenta el alcance, las versiones probadas, cómo leer su estado, las directivas que pueden condicionar el resultado y cómo recuperar el valor original o su ausencia si se aplica un cambio.
+- Distingue entre detectar el estado, confirmar que un ajuste cambió y verificar que se restauró. Anota también si el beneficio que observaste fue de privacidad o si mediste una mejora de rendimiento.
+- Si envías código, vincula la regla correspondiente en [`OptimizationCatalog.cs`](OptimizationCatalog.cs) cuando proceda y explica qué verificaste y en qué entorno. Las instrucciones para compilar están en el [README](README.md#compilar).
+- Para traducir la interfaz, incorpora las cadenas en [`Strings.cs`](Strings.cs) y usa `Strings.Get` al mostrarlas.
