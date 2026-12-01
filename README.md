@@ -1,5 +1,9 @@
 # WinPreserve
 
+**Compatibilidad con Windows.** WinPreserve se ha desarrollado y probado en Windows 11. Es probable que algunas funciones fallen en versiones anteriores porque ciertos ajustes pueden ser distintos o no existir. El código fuente está disponible para quien quiera trastear, probar la app en otras versiones de Windows o adaptarla.
+
+**Windows compatibility.** WinPreserve was developed and tested on Windows 11. Some features may fail on earlier versions because certain settings may work differently or be missing. The source code is available for anyone who wants to tinker with it, try the app on other Windows versions, or adapt it.
+
 WinPreserve conserva las pestañas **Funcionalidades** y **Optimización** y el selector de idioma.
 
 **Funcionalidades** identifica WordPad según la versión de Windows y ofrece sus alternativas. Consulta las páginas de Microsoft Learn sobre [funciones retiradas](https://learn.microsoft.com/windows/whats-new/removed-features) y [funciones en desuso](https://learn.microsoft.com/en-us/windows/whats-new/deprecated-features) al arrancar y una vez por hora mientras la ventana está abierta. La app guarda una huella del texto y los validadores HTTP disponibles para comparar revisiones. Un cambio en el texto se muestra como novedad de la documentación. El catálogo local sigue decidiendo qué retiradas se pueden mostrar para el equipo.
