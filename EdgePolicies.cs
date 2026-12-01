@@ -23,42 +23,6 @@ internal static class EdgePolicies
         }
     }
 
-    public static StartupChanges.State Inspect(string name)
-    {
-        using (var backup = Registry.CurrentUser.OpenSubKey(BackupPath))
-        using (var policy = Registry.CurrentUser.OpenSubKey(PolicyPath))
-        {
-            object current = policy == null ? null : policy.GetValue(name);
-            if (backup != null && Equals(backup.GetValue(name), 1))
-                return current == null || Equals(current, 0) ? StartupChanges.State.Applied : StartupChanges.State.Conflict;
-            if (HasExistingPolicy(name) || !CompatibleEdge(name == StartupBoost ? 88 : 77))
-                return StartupChanges.State.Unavailable;
-            return StartupChanges.State.Available;
-        }
-    }
-
-    public static void Apply(string name)
-    {
-        WithLock(name, delegate
-        {
-            if (Inspect(name) != StartupChanges.State.Available)
-                throw new InvalidOperationException("Edge policy is already configured or unsupported.");
-            using (var backup = Registry.CurrentUser.CreateSubKey(BackupPath))
-            {
-                // A marker records that the original value was absent.
-                backup.SetValue(name, 1, RegistryValueKind.DWord);
-                backup.Flush();
-                if (HasExistingPolicy(name))
-                    throw new InvalidOperationException("Edge policy changed.");
-                using (var policy = Registry.CurrentUser.CreateSubKey(PolicyPath))
-                {
-                    policy.SetValue(name, 0, RegistryValueKind.DWord);
-                    policy.Flush();
-                }
-            }
-        });
-    }
-
     public static void Restore(string name)
     {
         WithLock(name, delegate
@@ -75,29 +39,13 @@ internal static class EdgePolicies
                         throw new InvalidOperationException("Edge policy was modified elsewhere.");
                     policy.DeleteValue(name);
                     policy.Flush();
+                    if (policy.GetValue(name) != null)
+                        throw new InvalidOperationException("The original Edge preference could not be verified.");
                 }
                 backup.DeleteValue(name);
                 backup.Flush();
             }
         });
-    }
-
-    private static bool HasExistingPolicy(string name)
-    {
-        foreach (var hive in new[] { RegistryHive.CurrentUser, RegistryHive.LocalMachine })
-            foreach (var view in new[] { RegistryView.Registry64, RegistryView.Registry32 })
-                using (var root = RegistryKey.OpenBaseKey(hive, view))
-                {
-                    if (HasValue(root, PolicyPath, name) || HasValue(root, PolicyPath + @"\Recommended", name))
-                        return true;
-                }
-        return false;
-    }
-
-    private static bool HasValue(RegistryKey root, string path, string name)
-    {
-        using (var policy = root.OpenSubKey(path))
-            return policy != null && policy.GetValue(name) != null;
     }
 
     private static bool CompatibleEdge(int minimum)

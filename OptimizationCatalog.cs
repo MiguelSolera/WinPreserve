@@ -9,7 +9,6 @@ internal sealed class OptimizationCandidate
     public string Title { get; set; }
     public string TitleEn { get; set; }
     public string Section { get; set; }
-    public string[] Benefits { get; set; }
 
     public string DisplayTitle
     {
@@ -21,15 +20,17 @@ internal sealed class OptimizationRule
 {
     public readonly int CandidateId;
     public readonly string Id, Title, Description, Consequence, SettingsUri, SettingsPath;
-    public readonly Func<bool, StartupChanges.Observation> Observe;
-    public readonly Action Apply, Restore;
+    public readonly Func<StartupChanges.Observation> Observe;
+    private readonly Action apply, restore;
     private readonly OneDrivePilot.Entry documentation;
+    public bool CanApply { get { return apply != null; } }
+    public bool IsReadOnly { get { return apply == null && restore == null; } }
     public bool IsOneDrivePilot { get { return Id == OneDrivePilot.RuleId; } }
     public string DisplayTitle { get { return documentation == null ? Strings.Get(Title) : documentation.name.Current; } }
     public string DisplayDescription { get { return documentation == null ? Strings.Get(Description) : documentation.description.Current; } }
 
     public OptimizationRule(int candidateId, string id, string title, string description, string consequence,
-        string settingsUri, string settingsPath, Func<bool, StartupChanges.Observation> observe, Action apply, Action restore,
+        string settingsUri, string settingsPath, Func<StartupChanges.Observation> observe, Action apply, Action restore,
         OneDrivePilot.Entry documentation = null)
     {
         CandidateId = candidateId;
@@ -40,16 +41,32 @@ internal sealed class OptimizationRule
         SettingsUri = settingsUri;
         SettingsPath = settingsPath;
         Observe = observe;
-        Apply = apply;
-        Restore = restore;
+        this.apply = apply;
+        this.restore = restore;
         this.documentation = documentation;
+    }
+
+    public bool ExecuteVerified(bool undo)
+    {
+        if (undo ? restore == null : !CanApply)
+            return false;
+        var before = Observe();
+        if (undo ? !before.Changed : !before.Known || !before.Recommended)
+            return false;
+        if (undo)
+            restore();
+        else
+            apply();
+        var after = Observe();
+        if (undo ? after.Changed : !after.Known || after.Recommended)
+            throw new InvalidOperationException("The resulting preference could not be verified.");
+        return true;
     }
 }
 
 internal static class OptimizationCatalog
 {
     public static readonly OptimizationCandidate[] Candidates = ReadCandidates();
-    internal static TelemetryPrivacy.Entry[] ReadStagedTelemetry() { return TelemetryPrivacy.Load(); }
     public static readonly OptimizationRule[] Rules =
     {
         Edge(77, "edge-startup-boost", EdgePolicies.StartupBoost, "Precarga de Microsoft Edge",
@@ -68,7 +85,11 @@ internal static class OptimizationCatalog
             "Controla si las aplicaciones compatibles pueden consultar información de diagnóstico de otras aplicaciones.",
             "Las aplicaciones compatibles pueden perder acceso a esos diagnósticos.",
             "ms-settings:privacy-appdiagnostics", "Configuración → Privacidad y seguridad → Diagnósticos de aplicaciones.",
-            AppDiagnosticsPrivacy.Observe, AppDiagnosticsPrivacy.Apply, AppDiagnosticsPrivacy.Restore)
+            AppDiagnosticsPrivacy.Observe, null, AppDiagnosticsPrivacy.Restore),
+        new OptimizationRule(107, FeedbackPrivacy.RuleId, "Solicitudes de comentarios",
+            "Comprueba si Windows tiene desactivadas las solicitudes de comentarios.", "",
+            "ms-settings:privacy-feedback", "Configuración → Privacidad y seguridad → Diagnósticos y comentarios.",
+            FeedbackPrivacy.Observe, null, null)
     };
 
     public static OptimizationRule FindRule(string id)
@@ -88,7 +109,7 @@ internal static class OptimizationCatalog
     {
         return new OptimizationRule(candidate, id, title, description, consequence,
             null, "En Edge, abre edge://settings/system/manageSystem.",
-            _ => EdgePolicies.Observe(name), () => EdgePolicies.Apply(name), () => EdgePolicies.Restore(name));
+            () => EdgePolicies.Observe(name), null, () => EdgePolicies.Restore(name));
     }
 
     private static OptimizationRule Startup(int candidate, string id, string name, string title,
@@ -96,7 +117,7 @@ internal static class OptimizationCatalog
     {
         return new OptimizationRule(candidate, id, title, description, consequence,
             "ms-settings:startupapps", "Configuración de Windows → Aplicaciones → Inicio.",
-            capture => StartupChanges.Observe(name, capture), () => StartupChanges.Apply(name), () => StartupChanges.Restore(name),
+            () => StartupChanges.Observe(name, false), null, () => StartupChanges.Restore(name),
             id == OneDrivePilot.RuleId ? OneDrivePilot.Load() : null);
     }
 }

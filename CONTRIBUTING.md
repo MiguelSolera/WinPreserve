@@ -1,14 +1,13 @@
 # Contribuir a WinPreserve
 
-Puedes contribuir proponiendo una funcionalidad, probando un módulo en otra versión de Windows o enviando un cambio de código. Para las propuestas y los resultados de pruebas, usa las plantillas de Issues de GitHub.
+Puedes contribuir documentando una preferencia del catálogo, compartiendo una prueba de compatibilidad o enviando un cambio de código.
 
-## Añadir un módulo
+## Verificar una preferencia
 
-1. Documenta la funcionalidad y las ediciones o compilaciones de Windows que afecta. Enlaza la documentación de Microsoft o del proyecto que mantiene el sustituto.
-2. Usa `WordPadModule` en [Modules.cs](Modules.cs) como ejemplo. Implementa `IFeatureModule` y registra el módulo junto a WordPad en el constructor de `ReportWindow`, en [Program.cs](Program.cs). Si creas un archivo C# nuevo, añádelo a [build.ps1](build.ps1).
-3. Usa `Detect` para hacer comprobaciones locales de solo lectura. Devuelve `Unknown` cuando falten datos para clasificar el estado.
-4. Para restaurar la funcionalidad, documenta la fuente oficial, los requisitos y las versiones compatibles. Para sustituirla, incluye el nombre, la licencia y la fuente oficial de cada alternativa, y explica el orden recomendado. Cualquier instalación empieza tras una acción explícita de la persona que usa la app.
-5. Compila en Windows de 64 bits con `powershell -NoProfile -ExecutionPolicy Bypass -File .\build.ps1`. Abre `dist\WinPreserve.exe` y prueba el estado y las acciones que ofrece el módulo. En la pull request, indica las compilaciones probadas y qué casos quedan por verificar.
+1. Localiza el ajuste en el catálogo interno y documenta el control, su alcance y la fuente primaria.
+2. Acredita la detección de solo lectura, los formatos compatibles, las directivas que bloquean el cambio y la recuperación exacta del valor o de su ausencia.
+3. Vincula la implementación revisada en [OptimizationCatalog.cs](OptimizationCatalog.cs). Los comandos de las fichas de investigación sirven de referencia.
+4. Compila y registra los resultados de pruebas simuladas. Las pruebas funcionales necesitan un entorno aislado autorizado. Indica las compilaciones probadas y las limitaciones.
 
 ## Comunicar un resultado de prueba
 
@@ -33,24 +32,20 @@ El ciclo de escritura se prueba compilando el código de inicio contra claves te
 - El esquema v0.3 distingue las pruebas aisladas, funcionales y de inicio de sesión mediante `tested_environments[].test_type`. La ficha piloto mantiene vacía la lista de entornos estructurados.
 - El esquema v0.3 exige `validation.reviewed_engine_revision` cuando la revisión de la implementación figura como aprobada. En la ficha piloto ese campo sigue siendo `null` y la revisión sigue pendiente. Si se automatiza la publicación, queda por comprobar que esa revisión coincida con la del motor. La autorización de la regla y la instantánea de cada usuario pertenecen al motor.
 
-## Sección 01 · Telemetría y privacidad
+## Alcance de la optimización
 
-Revisión del motor: `telemetry-privacy-stage.1`. El [catálogo v0.4.0](External%20Aid/WinPreserve.01.telemetry-privacy.v0.4.0.json) valida contra el esquema v0.3. El adaptador enlaza por identificador y lee textos bilingües. Los destinos, tipos y valores del motor están declarados en [TelemetryPrivacy.cs](TelemetryPrivacy.cs). Los comandos del catálogo quedan como referencia.
+La revisión `scope.2` limita el [catálogo interno](optimization-catalog.json) a 58 preferencias candidatas en las nueve categorías acordadas. Las fichas de investigación de `External Aid` se conservan como antecedentes. El catálogo anterior de telemetría queda fuera del ejecutable.
 
-| Resultado | Identificadores |
-| --- | --- |
-| 16 fichas implementadas para simulación | `diagnostic-typing`, `tailored-experiences`, `language-list`, `app-launch-tracking`, `online-speech`, `clipboard-cloud`, `search-cloud`, `feedback-prompts`, `suggested-settings-content`, `search-highlights`, `advertising-id`, `voice-activation`, `app-diagnostics-access`, `search-cloud-file-providers`, `clipboard-auto-upload`, `search-local-history` |
-| 5 fichas admitidas con escritura aplazada | `diagnostic-required`, `search-location`, `diagnostic-dumps`, `diagnostic-logs`, `diagnostic-viewer-cache` |
-| 5 fichas excluidas del adaptador | `recall-snapshots`, `activity-upload`, `diagnostic-device-name`, `recall-user-pause`, `activity-local` |
+Se retiran los diagnósticos opcionales, el seguimiento de inicio de aplicaciones, el identificador publicitario, la voz en línea y el acceso a diagnósticos de aplicaciones por sus efectos en resolución de problemas, historial, identidad publicitaria, dictado o aplicaciones dependientes. También se retiran la sincronización y el inicio automático de OneDrive, el inicio automático de Teams, el impulso de inicio y el segundo plano de Edge por sus efectos en las copias y sincronización, avisos, tiempo de apertura o extensiones. Las reglas retiradas que llegaron a modificar preferencias conservan su vía de restauración. Los comandos copiados anteriormente ya no permiten aplicar esos cambios con esta revisión.
 
-`search-cloud` mantiene por separado los controles de cuenta personal y profesional, por lo que hay 17 casos de ejecución para las 16 fichas. `search-cloud-file-providers` es un control independiente. El modo manual del portapapeles requiere sincronización e historial activos y se excluye mientras exista pendiente un cambio incompatible. El diagnóstico de escritura requiere que los datos opcionales estén activos. La frecuencia «Nunca» requiere conservar el contador y el periodo originales, incluido el QWORD o su ausencia.
+En Telemetría y privacidad quedan tres candidatas para verificación: diagnóstico de escritura, experiencias personalizadas y solicitudes de comentarios. El código también conserva pruebas de sugerencias de Configuración, sincronización del portapapeles y los dos ámbitos de búsqueda en la nube. El octavo control simulado, acceso a diagnósticos de aplicaciones, queda solo para recuperar copias antiguas.
 
-Ejecuta `& '.\External Aid\Test-TelemetryPrivacy.ps1'` con Python y `jsonschema` disponibles. La prueba compila un ejecutable de consola independiente con un almacén de memoria. Pasaron los casos de detección, consentimiento, contexto incompatible, valores indeterminados, fallo de escritura, fallo de verificación, conservación del original al volver a analizar y restauración del tipo, dato y ausencia. La prueba no instancia WinPreserve ni usa el Registro.
+Ejecuta `& '.\External Aid\Test-TelemetryPrivacy.ps1'` con Python y `jsonschema` disponibles. El ensayo verifica el catálogo, los enlaces a las reglas, el modo de restauración de Edge y la lógica reversible con un almacén en memoria. El ensayo no instancia WinPreserve ni usa el Registro.
 
-**Primera acción habilitada.** `app-diagnostics-access` muestra **Optimizar** cuando la preferencia explícita del usuario es `Allow`, el dispositivo permite el acceso y las ubicaciones de directivas consultadas no lo administran. El análisis de esta regla es de solo lectura. La primera aplicación confirmada guarda el valor original antes de escribir, y la restauración comprueba de nuevo la compatibilidad y el resultado. El adaptador solo escribe el valor de usuario reconocido. Las pruebas en memoria y la vinculación del ejecutable no equivalen a una prueba de escritura en Windows.
+### Análisis y aportaciones de compatibilidad
 
-Las otras 20 fichas admitidas permanecen en consulta, con accesos directos a Configuración cuando hay una URI documentada. Una página puede contener varios ajustes o variar por compilación. Las fichas de consulta no se contabilizan como recomendaciones ni habilitan escrituras. Queda pendiente verificar sus dependencias y, para los cambios de varios valores, conectar un almacén con reversión de escrituras parciales. Restaurar la preferencia no recupera el historial ni identificadores secundarios que el sistema pueda eliminar.
+Las comprobaciones de optimización empiezan tras la acción **Analizar equipo**. Durante esa sesión, el regreso a la ventana actualiza las observaciones por la misma vía de solo lectura. Las operaciones de escritura usan una vía separada y verifican la preferencia después del cambio. La copia original se guarda antes de la primera escritura y no se sustituye en análisis posteriores.
 
-En una fase funcional aislada, probar primero Windows 11 Home y Pro, en x64 y ARM64 cuando estén disponibles, con cuentas personales y profesionales y equipos administrados y sin administrar. Para cada ficha, contrastar la detección con Configuración, verificar el acceso directo o la ruta manual, comprobar persistencia y reversión exacta, y confirmar que seguridad, actualización y recuperación conservan su comportamiento. Registrar esos resultados en el catálogo antes de habilitar las reglas.
+El informe local v0.1 marca por separado `detected`, `change_verified` y `restoration_verified`. Las dos últimas indican la relectura de una preferencia después de una operación efectuada desde la interfaz. Una lectura aislada no acredita el comportamiento de Windows. Cuando exista un canal de recepción, las aportaciones deberán validarse y revisarse antes de incorporarlas al catálogo. La evidencia validada podrá evitar comprobaciones de compatibilidad redundantes. La lectura del valor actual, la revisión de directivas y la conservación del original deberán seguir siendo locales.
 
 Ejecuta `winver` y anota la edición, la versión y la compilación de Windows. Indica qué función probaste, qué mostró WinPreserve y qué esperabas ver. Si añades capturas o registros, elimina nombres de usuario, rutas personales y otros datos privados.

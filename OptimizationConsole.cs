@@ -51,11 +51,9 @@ internal static class OptimizationConsole
         if (rule == null || (args[1] != "apply" && args[1] != "restore"))
             return;
         bool restore = args[1] == "restore";
-        var state = rule.Observe(false);
-        if (restore ? !state.Changed : !state.Known || !state.Recommended)
+        if (!restore && !rule.CanApply)
         {
-            if (restore)
-                MessageBox.Show(Strings.Get("No hay cambios que restaurar."), "WinPreserve");
+            MessageBox.Show(Strings.Get("La opción ya no está disponible para optimizar."), "WinPreserve");
             return;
         }
         string message = Strings.Get(restore ? "Se restaurarán los cambios enumerados." :
@@ -70,10 +68,12 @@ internal static class OptimizationConsole
             return;
         try
         {
-            if (restore)
-                rule.Restore();
-            else
-                rule.Apply();
+            if (!rule.ExecuteVerified(restore))
+            {
+                MessageBox.Show(Strings.Get(restore ? "No hay cambios que restaurar." :
+                    "La opción ya no está disponible para optimizar."), "WinPreserve");
+                return;
+            }
             MessageBox.Show(Strings.Get(restore ?
                 "Configuración restaurada. Vuelve a abrir la aplicación afectada o inicia sesión de nuevo." :
                 "Cambios guardados. Vuelve a abrir la aplicación afectada o inicia sesión de nuevo."), "WinPreserve");

@@ -11,13 +11,10 @@ internal static class AppDiagnosticsPrivacy
     private static readonly Mutex Gate = new Mutex(false, @"Local\WinPreserve.AppDiagnosticsPrivacy");
 
     // Analysis stays read-only. The first confirmed change persists the original.
-    public static StartupChanges.Observation Observe(bool capture) { return Locked(() => Rule.Observe(new Store(), false)); }
-    public static void Apply() { Change(false); }
-    public static void Restore() { Change(true); }
-
-    private static void Change(bool restore)
+    public static StartupChanges.Observation Observe() { return Locked(() => Rule.Observe(new Store(), false)); }
+    public static void Restore()
     {
-        if (!Locked(() => restore ? Rule.Restore(new Store()) : Rule.Apply(new Store(), true)))
+        if (!Locked(() => Rule.Restore(new Store())))
             throw new InvalidOperationException("The app diagnostics change could not be verified.");
     }
 

@@ -1,11 +1,13 @@
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.IO;
 using System.Linq;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
+using Microsoft.Win32;
 
 internal sealed class OptimizationPanel : StackPanel
 {
@@ -25,13 +27,17 @@ internal sealed class OptimizationPanel : StackPanel
     private readonly TextBlock resultChevron = Glyph("\uE70D", 14, Muted);
     private readonly StackPanel resultDetails = new StackPanel { Visibility = Visibility.Collapsed };
     private readonly Button restoreAll = Pill(IconLabel("\uE777", "Restaurar configuración", 16, Muted), Brushes.Transparent, Muted, 8);
+    private readonly Button share = Secondary("\uE72D", "Compartir compatibilidad");
     private readonly Dictionary<ViewMode, Button> modes = new Dictionary<ViewMode, Button>();
     private readonly Dictionary<OptimizationRule, StartupChanges.Observation> states =
         new Dictionary<OptimizationRule, StartupChanges.Observation>();
+    private readonly Dictionary<string, CompatibilityEvidence> evidence = new Dictionary<string, CompatibilityEvidence>();
+    private readonly int windowsBuild;
     private ViewMode mode;
     private readonly HashSet<string> collapsed = new HashSet<string>();
     private bool resultsExpanded;
     private bool analyzing;
+    private bool analysisAuthorized;
     private sealed class AnalysisResult
     {
         public readonly Dictionary<OptimizationRule, StartupChanges.Observation> States =
@@ -39,8 +45,9 @@ internal sealed class OptimizationPanel : StackPanel
         public readonly List<OptimizationRule> Failures = new List<OptimizationRule>();
     }
 
-    public OptimizationPanel()
+    public OptimizationPanel(int windowsBuild)
     {
+        this.windowsBuild = windowsBuild;
         Margin = new Thickness(18, 10, 18, 18);
         var title = Text("Optimización del sistema");
         title.FontWeight = FontWeights.SemiBold;
@@ -53,7 +60,7 @@ internal sealed class OptimizationPanel : StackPanel
         analyze.Margin = new Thickness(0, 16, 0, 5);
         System.Windows.Automation.AutomationProperties.SetName(analyze, Strings.Get("Analizar equipo"));
         Children.Add(analyze);
-        var analysisFeedback = Text("");
+        var analysisFeedback = Text("Pulsa Analizar equipo para autorizar una comprobación local de solo lectura.");
         analysisFeedback.Foreground = Muted;
         analysisFeedback.Margin = new Thickness(0, 0, 0, 8);
         var analysisProgress = new ProgressBar { Height = 5, Visibility = Visibility.Collapsed,
@@ -107,6 +114,9 @@ internal sealed class OptimizationPanel : StackPanel
         restoreAll.HorizontalAlignment = HorizontalAlignment.Left;
         restoreAll.Margin = new Thickness(0, 14, 0, 0);
         Children.Add(restoreAll);
+        share.HorizontalAlignment = HorizontalAlignment.Left;
+        share.Click += delegate { PreviewCompatibility(); };
+        Children.Add(share);
         var protection = Text("Seguridad, actualizaciones y recuperación excluidas de la optimización.");
         protection.Foreground = Muted;
         protection.Margin = new Thickness(0, 8, 0, 0);
@@ -115,7 +125,7 @@ internal sealed class OptimizationPanel : StackPanel
         restoreAll.Click += delegate { RunChanges(OptimizationCatalog.Rules, true); };
         analyze.Click += async delegate { await AnalyzeWithFeedback(analyze, analysisFeedback, analysisProgress); };
         Loaded += delegate { Refresh(); };
-        Analyze();
+        DisplayAnalysis(new AnalysisResult());
     }
 
     private void AddMode(Panel row, ViewMode value, string label)
@@ -123,26 +133,24 @@ internal sealed class OptimizationPanel : StackPanel
         var button = Pill(Strings.Get(label), Brushes.Transparent, Muted, 6);
         button.Margin = new Thickness(0, 0, 4, 0);
         button.FontSize = 15;
-        button.Click += delegate { mode = value; Analyze(); };
+        button.Click += delegate { mode = value; DisplayAnalysis(lastAnalysis); };
         modes.Add(value, button);
         row.Children.Add(button);
     }
 
     internal void Refresh()
     {
-        if (!analyzing)
-            Analyze(false);
+        if (analysisAuthorized && !analyzing)
+            DisplayAnalysis(ReadAnalysis());
     }
 
-    private void Analyze(bool capture = true)
-    {
-        DisplayAnalysis(ReadAnalysis(capture));
-    }
+    private AnalysisResult lastAnalysis;
 
     private async Task AnalyzeWithFeedback(Button button, TextBlock feedback, ProgressBar progressBar)
     {
         if (analyzing)
             return;
+        analysisAuthorized = true;
         analyzing = true;
         IsEnabled = false;
         button.Content = IconLabel("\uE721", "Analizando…", 22, Brushes.White);
@@ -161,12 +169,12 @@ internal sealed class OptimizationPanel : StackPanel
         });
         try
         {
-            var result = await Task.Run(() => ReadAnalysis(true, progress));
+            var result = await Task.Run(() => ReadAnalysis(progress));
             DisplayAnalysis(result);
-            int available = Available(OptimizationCatalog.Rules).Count();
+            int checkedCount = ReviewedRules().Count();
             feedback.Text = string.Format(Strings.Get(result.Failures.Count == 0 ?
-                "Análisis completado en {0:0.0} s · {1} mejoras disponibles" :
-                "Análisis parcial en {0:0.0} s · {1} mejoras disponibles"), timer.Elapsed.TotalSeconds, available);
+                "Análisis completado en {0:0.0} s · {1} ajustes comprobados" :
+                "Análisis parcial en {0:0.0} s · {1} ajustes comprobados"), timer.Elapsed.TotalSeconds, checkedCount);
         }
         catch (Exception error)
         {
@@ -182,12 +190,12 @@ internal sealed class OptimizationPanel : StackPanel
         }
     }
 
-    private static AnalysisResult ReadAnalysis(bool capture, IProgress<int> progress = null)
+    private static AnalysisResult ReadAnalysis(IProgress<int> progress = null)
     {
         var result = new AnalysisResult();
         foreach (var rule in OptimizationCatalog.Rules)
         {
-            try { result.States[rule] = rule.Observe(capture); }
+            try { result.States[rule] = rule.Observe(); }
             catch (Exception error)
             {
                 Trace.TraceError(error.ToString());
@@ -202,15 +210,26 @@ internal sealed class OptimizationPanel : StackPanel
 
     private void DisplayAnalysis(AnalysisResult result)
     {
+        lastAnalysis = result;
+        states.Clear();
         foreach (var state in result.States)
+        {
             states[state.Key] = state.Value;
+            if (state.Value.Known && (state.Key.CanApply || state.Key.IsReadOnly || state.Value.Changed))
+                AddEvidence(state.Key, CompatibilityEvidence.Detected);
+        }
+        share.IsEnabled = evidence.Count != 0;
+        restoreAll.IsEnabled = analysisAuthorized;
         var availableRules = Available(OptimizationCatalog.Rules).ToArray();
         int available = availableRules.Length;
+        var reviewed = ReviewedRules().ToArray();
         var sections = OptimizationCatalog.Candidates.GroupBy(candidate => candidate.Section).ToArray();
-        count.Text = available.ToString();
-        resultLabel.Text = Strings.Get(available == 1 ? "mejora disponible" : "mejoras disponibles");
-        resultMark.Visibility = available > 0 && result.Failures.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
-        RenderResultDetails(availableRules);
+        count.Text = analysisAuthorized ? (available > 0 ? available : reviewed.Length).ToString() : "";
+        resultLabel.Text = Strings.Get(!analysisAuthorized ? "Análisis sin iniciar" :
+            available > 0 ? (available == 1 ? "mejora disponible" : "mejoras disponibles") :
+            reviewed.Length == 1 ? "ajuste comprobado" : "ajustes comprobados");
+        resultMark.Visibility = reviewed.Length > 0 && result.Failures.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+        RenderResultDetails(availableRules.Concat(reviewed).Distinct().ToArray());
         status.Text = result.Failures.Count > 0
             ? Strings.Get("No se pudieron comprobar todas las opciones.") + " " + string.Join(", ", result.Failures.Select(rule => rule.DisplayTitle))
             : "";
@@ -229,18 +248,12 @@ internal sealed class OptimizationPanel : StackPanel
 
         foreach (var section in sections)
         {
-            if (section.Key == "Telemetría y privacidad")
-            {
-                AddTelemetrySection(section.Key);
-                continue;
-            }
             var rules = OptimizationCatalog.Rules.Where(rule => section.Any(candidate => candidate.Id == rule.CandidateId)).ToArray();
             var applicable = Available(rules).ToArray();
             var heading = new DockPanel();
-            if (mode == ViewMode.Sections)
+            if (mode == ViewMode.Sections && applicable.Length > 0)
             {
                 var action = Button("Optimizar sección");
-                action.IsEnabled = applicable.Length > 0;
                 action.Click += delegate { PickBatch(Available(rules)); };
                 DockPanel.SetDock(action, Dock.Right);
                 heading.Children.Add(action);
@@ -256,8 +269,13 @@ internal sealed class OptimizationPanel : StackPanel
             }
 
             var rows = new StackPanel();
-            foreach (var rule in rules.Where(rule => states[rule].Known))
+            foreach (var rule in rules.Where(IsKnown))
                 AddRule(rows, rule);
+            if (rows.Children.Count == 0)
+            {
+                content.Children.Add(Card(heading, 10));
+                continue;
+            }
             string key = section.Key;
             var expander = new Expander { Header = heading, Content = rows, IsExpanded = !collapsed.Contains(key),
                 Margin = new Thickness(0, 6, 0, 0) };
@@ -267,59 +285,12 @@ internal sealed class OptimizationPanel : StackPanel
         }
     }
 
-    private void AddTelemetrySection(string section)
-    {
-        var rows = new StackPanel();
-        var note = Text("Solo los ajustes compatibles ofrecen Optimizar. Las demás fichas son de consulta.");
-        note.Foreground = Muted;
-        note.Margin = new Thickness(5, 3, 0, 4);
-        rows.Children.Add(note);
-        foreach (var entry in OptimizationCatalog.ReadStagedTelemetry())
-        {
-            var rule = OptimizationCatalog.FindRule(entry.id);
-            if (rule != null && states[rule].Known)
-            {
-                AddRule(rows, rule);
-                continue;
-            }
-            var details = new StackPanel();
-            var title = Text(entry.name.Current);
-            title.FontWeight = FontWeights.SemiBold;
-            details.Children.Add(title);
-            var description = Text(entry.description.Current);
-            description.Foreground = Muted;
-            description.Margin = new Thickness(0, 3, 0, 0);
-            details.Children.Add(description);
-            string uri = TelemetryPrivacy.SettingsUri(entry.id);
-            if (uri != null)
-            {
-                var settings = Secondary("\uE8A7", "Ir a configuración");
-                settings.HorizontalAlignment = HorizontalAlignment.Left;
-                settings.Margin = new Thickness(0, 7, 0, 0);
-                settings.Click += delegate
-                {
-                    OpenSettings(uri, "Abre Configuración de Windows y busca el ajuste por su nombre.");
-                };
-                details.Children.Add(settings);
-            }
-            AddCard(rows, details);
-        }
-        var expander = new Expander
-        {
-            Header = Text(section), Content = rows, IsExpanded = !collapsed.Contains(section),
-            Margin = new Thickness(0, 6, 0, 0)
-        };
-        expander.Expanded += delegate { if (expander.IsExpanded) collapsed.Remove(section); };
-        expander.Collapsed += delegate { if (!expander.IsExpanded) collapsed.Add(section); };
-        content.Children.Add(expander);
-    }
-
     private void RenderResultDetails(OptimizationRule[] rules)
     {
         resultDetails.Children.Clear();
         if (rules.Length == 0)
         {
-            var message = Text("No hay mejoras recomendadas.");
+            var message = Text(analysisAuthorized ? "No hay mejoras recomendadas." : "Análisis sin iniciar");
             message.Foreground = Muted;
             resultDetails.Children.Add(Card(message, 12));
             return;
@@ -347,7 +318,7 @@ internal sealed class OptimizationPanel : StackPanel
         title.FontSize = 18;
         title.FontWeight = FontWeights.SemiBold;
         copy.Children.Add(title);
-        var lead = Text(available == 0 ? "No hay mejoras recomendadas." :
+        var lead = Text(!analysisAuthorized ? "Análisis sin iniciar" : available == 0 ? "No hay mejoras recomendadas." :
             available == 1 ? "Revisa la mejora recomendada." : string.Format(Strings.Get("Revisa las {0} mejoras recomendadas."), available));
         lead.Foreground = Muted;
         lead.FontSize = 15;
@@ -385,7 +356,7 @@ internal sealed class OptimizationPanel : StackPanel
         description.Margin = new Thickness(0, 7, 0, 0);
         card.Children.Add(description);
         var actions = new WrapPanel { Margin = new Thickness(0, 9, 0, 0) };
-        if (state.Recommended)
+        if (rule.CanApply && state.Recommended)
         {
             var change = Pill(Strings.Get(applyLabel), Blue, Brushes.White, 7);
             change.Margin = new Thickness(0, 0, 8, 6);
@@ -444,7 +415,18 @@ internal sealed class OptimizationPanel : StackPanel
 
     private IEnumerable<OptimizationRule> Available(IEnumerable<OptimizationRule> rules)
     {
-        return rules.Where(rule => states[rule].Known && states[rule].Recommended);
+        return rules.Where(rule => rule.CanApply && IsKnown(rule) && states[rule].Recommended);
+    }
+
+    private IEnumerable<OptimizationRule> ReviewedRules()
+    {
+        return OptimizationCatalog.Rules.Where(rule => (rule.IsReadOnly || rule.CanApply) && IsKnown(rule));
+    }
+
+    private bool IsKnown(OptimizationRule rule)
+    {
+        StartupChanges.Observation observation;
+        return states.TryGetValue(rule, out observation) && observation.Known;
     }
 
     private void PickBatch(IEnumerable<OptimizationRule> rules)
@@ -487,6 +469,8 @@ internal sealed class OptimizationPanel : StackPanel
 
     private void RunChanges(IEnumerable<OptimizationRule> rules, bool undo, bool confirmed = false)
     {
+        if (!analysisAuthorized || analyzing)
+            return;
         var requested = rules.ToArray();
         Refresh();
         var selected = undo ? requested.Where(rule => states[rule].Changed).ToArray() : Available(requested).ToArray();
@@ -507,14 +491,15 @@ internal sealed class OptimizationPanel : StackPanel
             MessageBoxImage.Question, MessageBoxResult.Cancel) != MessageBoxResult.OK)
             return;
         var failures = new List<string>();
+        int completed = 0;
         foreach (var rule in selected)
         {
             try
             {
-                if (undo)
-                    rule.Restore();
-                else
-                    rule.Apply();
+                if (!rule.ExecuteVerified(undo))
+                    continue;
+                completed++;
+                AddEvidence(rule, undo ? CompatibilityEvidence.RestorationVerified : CompatibilityEvidence.ChangeVerified);
             }
             catch (Exception error)
             {
@@ -525,8 +510,67 @@ internal sealed class OptimizationPanel : StackPanel
         Refresh();
         status.Text = failures.Count > 0
             ? Strings.Get("Estas acciones no se completaron. Se conservaron las copias disponibles.") + " " + string.Join(", ", failures)
-            : Strings.Get(undo ? "Configuración restaurada. Vuelve a abrir la aplicación afectada o inicia sesión de nuevo." :
+            : Strings.Get(completed == 0 ? (undo ? "No hay cambios que restaurar." : "La opción ya no está disponible para optimizar.") :
+                undo ? "Configuración restaurada. Vuelve a abrir la aplicación afectada o inicia sesión de nuevo." :
                 "Cambios guardados. Vuelve a abrir la aplicación afectada o inicia sesión de nuevo.");
+    }
+
+    private void AddEvidence(OptimizationRule rule, CompatibilityEvidence flag)
+    {
+        CompatibilityEvidence previous;
+        evidence.TryGetValue(rule.Id, out previous);
+        evidence[rule.Id] = previous | flag;
+    }
+
+    private void PreviewCompatibility()
+    {
+        if (evidence.Count == 0)
+            return;
+        string report = CompatibilityReport.Serialize(windowsBuild, evidence);
+        var panel = new DockPanel { Margin = new Thickness(16) };
+        var explanation = Text("Revisa los datos técnicos. Puedes guardar este informe localmente.");
+        explanation.Margin = new Thickness(0, 0, 0, 8);
+        DockPanel.SetDock(explanation, Dock.Top);
+        panel.Children.Add(explanation);
+        var save = Button("Guardar informe JSON");
+        save.HorizontalAlignment = HorizontalAlignment.Left;
+        save.Margin = new Thickness(0, 8, 0, 0);
+        DockPanel.SetDock(save, Dock.Bottom);
+        panel.Children.Add(save);
+        panel.Children.Add(new TextBox
+        {
+            Text = report, IsReadOnly = true, TextWrapping = TextWrapping.Wrap, Padding = new Thickness(8),
+            VerticalScrollBarVisibility = ScrollBarVisibility.Auto, FontFamily = new FontFamily("Consolas")
+        });
+        var preview = new Window
+        {
+            Title = Strings.Get("Compartir compatibilidad"), Content = panel, Owner = Window.GetWindow(this),
+            Width = 560, Height = 390, WindowStartupLocation = WindowStartupLocation.CenterOwner
+        };
+        save.Click += delegate
+        {
+            var dialog = new SaveFileDialog
+            {
+                FileName = "winpreserve-compatibility.json", DefaultExt = ".json",
+                Filter = Strings.Get("Informe JSON (*.json)|*.json")
+            };
+            if (dialog.ShowDialog(preview) != true)
+                return;
+            try { File.WriteAllText(dialog.FileName, report); }
+            catch (IOException error)
+            {
+                Trace.TraceError(error.ToString());
+                MessageBox.Show(preview, Strings.Get("No se pudo guardar el informe."), "WinPreserve");
+                return;
+            }
+            catch (UnauthorizedAccessException)
+            {
+                MessageBox.Show(preview, Strings.Get("No se pudo guardar el informe."), "WinPreserve");
+                return;
+            }
+            preview.Close();
+        };
+        preview.ShowDialog();
     }
 
     private static TextBlock Text(string label)

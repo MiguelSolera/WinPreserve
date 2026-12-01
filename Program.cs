@@ -95,7 +95,7 @@ internal sealed class ReportWindow : Window
         dashboard.Items.Add(new TabItem
         {
             Header = Strings.Get("Optimización"),
-            Content = new OptimizationPanel()
+            Content = new OptimizationPanel(build)
         });
         dashboard.SelectedIndex = selectedTab;
         body.Content = dashboard;
