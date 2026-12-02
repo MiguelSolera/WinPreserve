@@ -1,12 +1,83 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Reflection;
+using System.Runtime.InteropServices;
 using System.Security;
 using Microsoft.Win32;
 
 internal static class OptimizationAnalysis
 {
-    internal enum Result { Unknown, Optimized, Optimizable, Managed, Unavailable, PerApp }
+    internal enum Result { Unknown, Optimized, Optimizable, Managed, Unavailable, PerApp, Observed }
+    internal enum PowerMode { Balanced, Efficiency, Performance }
+
+    internal static bool SupportsSystemPreference(string id)
+    {
+        switch (id)
+        {
+            case "clipboard-history": case "animation-effects": case "transparency-effects":
+            case "game-mode": case "gamebar-controller": case "start-recommendations":
+            case "recently-added-apps": case "local-search-history": case "cloud-search-personal": case "cloud-search-work":
+            case "location-services": case "app-location":
+            case "camera-device": case "camera-apps": case "camera-desktop":
+            case "microphone-device": case "microphone-apps": case "microphone-desktop":
+            case "email-access": case "tasks-access": case "notification-access": case "file-system-access":
+            case "delivery-off": case "delivery-local": case "power-mode": case "clipboard-manual-sync":
+                return true;
+            default:
+                return false;
+        }
+    }
+
+    internal static PowerMode? ConfiguredPowerMode(bool onBattery)
+    {
+        try
+        {
+            Guid value;
+            uint result = onBattery ? PowerGetUserConfiguredDCPowerMode(out value) : PowerGetUserConfiguredACPowerMode(out value);
+            if (result != 0) return null;
+            if (value == Guid.Empty) return PowerMode.Balanced;
+            if (value == new Guid("961cc777-2547-4f9d-8174-7d86181b8a7a")) return PowerMode.Efficiency;
+            if (value == new Guid("ded574b5-45a0-4f42-8737-46345c09c238")) return PowerMode.Performance;
+        }
+        catch (EntryPointNotFoundException) { }
+        catch (DllNotFoundException) { }
+        return null;
+    }
+
+    [DllImport("powrprof.dll")]
+    private static extern uint PowerGetUserConfiguredACPowerMode(out Guid value);
+
+    [DllImport("powrprof.dll")]
+    private static extern uint PowerGetUserConfiguredDCPowerMode(out Guid value);
+
+    private static Result ReadWindowsPreference(string typeName, string member, bool isStatic)
+    {
+        try
+        {
+            Type type = Type.GetType(typeName + ", Windows, ContentType=WindowsRuntime", false);
+            if (type == null) return Result.Unknown;
+            object value;
+            if (isStatic)
+            {
+                var method = type.GetMethod(member, Type.EmptyTypes);
+                value = method == null ? null : method.Invoke(null, null);
+            }
+            else
+            {
+                var property = type.GetProperty(member);
+                value = property == null ? null : property.GetValue(Activator.CreateInstance(type), null);
+            }
+            if (value is bool) return (bool)value ? Result.Optimizable : Result.Optimized;
+        }
+        catch (TargetInvocationException) { }
+        catch (TypeLoadException) { }
+        catch (MissingMethodException) { }
+        catch (COMException) { }
+        catch (PlatformNotSupportedException) { }
+        catch (UnauthorizedAccessException) { }
+        return Result.Unknown;
+    }
 
     internal delegate object ReadValue(RegistryHive hive, RegistryView view, string path, string name);
     internal delegate string[] ReadSubkeys(RegistryHive hive, RegistryView view, string path);
@@ -144,15 +215,31 @@ internal static class OptimizationAnalysis
                     if (HasPolicy(read, Cloud, "DisableWindowsSpotlightOnSettings") ||
                         HasPolicy(read, Mdm + "Experience", "AllowWindowsSpotlightOnSettings"))
                         return Result.Managed;
+                    if (build >= 26100) return Result.Unknown;
                     return AnyEnabled(Array.ConvertAll(RecommendationValues, name => User(read, Content, name)));
                 case "tips":
                     return Preference(read, Content, "SubscribedContent-338389Enabled",
                         Cloud, "DisableSoftLanding", "Experience", "AllowWindowsTips");
                 case "delivery":
+                case "delivery-off":
+                case "delivery-local":
                     if (HasPolicy(read, Policies + "DeliveryOptimization", "DODownloadMode") ||
                         HasPolicy(read, Mdm + "DeliveryOptimization", "DODownloadMode"))
                         return Result.Managed;
-                    return Delivery(Machine(read, Current + @"DeliveryOptimization\Settings", "DownloadMode"));
+                    var downloadMode = Machine(read, Current + @"DeliveryOptimization\Settings", "DownloadMode");
+                    if (id == "delivery-off")
+                    {
+                        if (Equals(downloadMode, 0) || Equals(downloadMode, 99) || Equals(downloadMode, 100)) return Result.Optimized;
+                        if (Equals(downloadMode, 1) || Equals(downloadMode, 2) || Equals(downloadMode, 3)) return Result.Optimizable;
+                        return Result.Unknown;
+                    }
+                    if (id == "delivery-local")
+                    {
+                        if (Equals(downloadMode, 1)) return Result.Optimized;
+                        if (Equals(downloadMode, 2) || Equals(downloadMode, 3)) return Result.Optimizable;
+                        return Result.Unknown;
+                    }
+                    return Delivery(downloadMode);
                 case "device-usage":
                     if (build < 22000) return Result.Unavailable;
                     return AnyEnabled(Array.ConvertAll(DeviceIntents, key => User(read, Intent + key, "Intent")));
@@ -181,7 +268,53 @@ internal static class OptimizationAnalysis
                     if (HasPolicy(read, Policies + "System", "AllowCrossDeviceClipboard") ||
                         HasPolicy(read, Mdm + "Privacy", "AllowCrossDeviceClipboard"))
                         return Result.Managed;
-                    return Binary(User(read, Clipboard, "EnableCloudClipboard"));
+                    var roaming = ReadWindowsPreference("Windows.ApplicationModel.DataTransfer.Clipboard", "IsRoamingEnabled", true);
+                    return roaming == Result.Unknown ? Binary(User(read, Clipboard, "EnableCloudClipboard")) : roaming;
+                case "clipboard-history":
+                    if (HasPolicy(read, Policies + "System", "AllowClipboardHistory") ||
+                        HasPolicy(read, Mdm + "Experience", "AllowClipboardHistory"))
+                        return Result.Managed;
+                    return ReadWindowsPreference("Windows.ApplicationModel.DataTransfer.Clipboard", "IsHistoryEnabled", true);
+                case "clipboard-manual-sync":
+                    if (HasPolicy(read, Policies + "System", "AllowCrossDeviceClipboard") ||
+                        HasPolicy(read, Mdm + "Privacy", "AllowCrossDeviceClipboard"))
+                        return Result.Managed;
+                    return ReadWindowsPreference("Windows.ApplicationModel.DataTransfer.Clipboard", "IsRoamingEnabled", true) ==
+                        Result.Optimized ? Result.Unavailable : Result.Unknown;
+                case "animation-effects":
+                    return ReadWindowsPreference("Windows.UI.ViewManagement.UISettings", "AnimationsEnabled", false);
+                case "transparency-effects":
+                    return ReadWindowsPreference("Windows.UI.ViewManagement.UISettings", "AdvancedEffectsEnabled", false);
+                case "game-mode":
+                    return Binary(User(read, @"Software\Microsoft\GameBar", "AutoGameModeEnabled"), true);
+                case "gamebar-controller":
+                    return Binary(User(read, @"Software\Microsoft\GameBar", "UseNexusForGameBarEnabled"));
+                case "start-recommendations":
+                    return Preference(read, Current + @"Explorer\Advanced", "Start_IrisRecommendations",
+                        Policies + "Explorer", "HideRecommendedSection", "Start", "HideRecommendedSection");
+                case "recently-added-apps":
+                    return Preference(read, Current + "Start", "ShowRecentList",
+                        Policies + "Explorer", "HideRecentlyAddedApps", "Start", "HideRecentlyAddedApps");
+                case "local-search-history":
+                    return Preference(read, Current + "SearchSettings", "IsDeviceSearchHistoryEnabled",
+                        SearchPolicy, "DisableSearchHistory", "Search", "DisableSearchHistory");
+                case "cloud-search-personal":
+                case "cloud-search-work":
+                    return Preference(read, Current + "SearchSettings",
+                        id == "cloud-search-personal" ? "IsMSACloudSearchEnabled" : "IsAADCloudSearchEnabled",
+                        SearchPolicy, "AllowCloudSearch", "Search", "AllowCloudSearch");
+                case "location-services": return CapabilityScope(read, "location", "LetAppsAccessLocation", RegistryHive.LocalMachine);
+                case "app-location": return CapabilityScope(read, "location", "LetAppsAccessLocation", RegistryHive.CurrentUser);
+                case "camera-device": return CapabilityScope(read, "webcam", "LetAppsAccessCamera", RegistryHive.LocalMachine);
+                case "camera-apps": return CapabilityScope(read, "webcam", "LetAppsAccessCamera", RegistryHive.CurrentUser);
+                case "camera-desktop": return CapabilityScope(read, @"webcam\NonPackaged", "LetAppsAccessCamera", RegistryHive.CurrentUser);
+                case "microphone-device": return CapabilityScope(read, "microphone", "LetAppsAccessMicrophone", RegistryHive.LocalMachine);
+                case "microphone-apps": return CapabilityScope(read, "microphone", "LetAppsAccessMicrophone", RegistryHive.CurrentUser);
+                case "microphone-desktop": return CapabilityScope(read, @"microphone\NonPackaged", "LetAppsAccessMicrophone", RegistryHive.CurrentUser);
+                case "email-access": return CapabilityScope(read, "email", "LetAppsAccessEmail", RegistryHive.LocalMachine);
+                case "tasks-access": return CapabilityScope(read, "userDataTasks", "LetAppsAccessTasks", RegistryHive.LocalMachine);
+                case "notification-access": return CapabilityScope(read, "userNotificationListener", "LetAppsAccessNotifications", RegistryHive.LocalMachine);
+                case "file-system-access": return CapabilityScope(read, "broadFileSystemAccess", "LetAppsAccessFileSystem", RegistryHive.CurrentUser);
                 case "widgets":
                     return Widgets(read, build);
                 case "background-apps":
@@ -302,10 +435,41 @@ internal static class OptimizationAnalysis
         return Result.Unknown;
     }
 
+    private static Result CapabilityScope(ReadValue read, string capability, string policy, RegistryHive hive)
+    {
+        if (HasAppPolicy(read, policy)) return Result.Managed;
+        object value = read(hive, RegistryView.Registry64, Consent + capability, "Value");
+        if (Equals(value, "Deny")) return Result.Optimized;
+        if (Equals(value, "Allow")) return Result.Optimizable;
+        return Result.Unknown;
+    }
+
     private static Result Edge(ReadValue read, string name)
     {
-        return HasPolicy(read, @"Software\Policies\Microsoft\Edge", name)
-            ? Result.Managed : Result.Unknown;
+        if (HasPolicy(read, @"Software\Policies\Microsoft\Edge", name)) return Result.Managed;
+        return EdgeExecutable(read) == null ? Result.Unavailable : Result.Unknown;
+    }
+
+    internal static string EdgeExecutable(ReadValue read)
+    {
+        const string appPath = Current + @"App Paths\msedge.exe";
+        foreach (RegistryView view in new[] { RegistryView.Registry64, RegistryView.Registry32 })
+        foreach (RegistryHive hive in new[] { RegistryHive.CurrentUser, RegistryHive.LocalMachine })
+        {
+            string value = read(hive, view, appPath, "") as string;
+            if (!string.IsNullOrEmpty(value) && File.Exists(value) && Path.IsPathRooted(value) &&
+                string.Equals(Path.GetFileName(value), "msedge.exe", StringComparison.OrdinalIgnoreCase))
+                return value;
+        }
+        foreach (var folder in new[] { Environment.SpecialFolder.ProgramFilesX86, Environment.SpecialFolder.ProgramFiles,
+            Environment.SpecialFolder.LocalApplicationData })
+        {
+            var root = Environment.GetFolderPath(folder);
+            if (string.IsNullOrEmpty(root)) continue;
+            string path = Path.Combine(root, @"Microsoft\Edge\Application\msedge.exe");
+            if (File.Exists(path)) return path;
+        }
+        return null;
     }
 
     private static bool HasPolicy(ReadValue read, string path, string name)

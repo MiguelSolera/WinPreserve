@@ -1,7 +1,8 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.ComponentModel;
 using System.Diagnostics;
+using System.Linq;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Automation;
@@ -18,20 +19,18 @@ internal sealed partial class VisualOptimizationPanel : Grid
     private static readonly Brush GreenBackground = Color("#E6F3EA");
     private static readonly Brush CopperBackground = Color("#F8EDE4");
     private static readonly Brush Muted = WinPreserveTheme.Muted;
-    private readonly TabControl tabs = new TabControl
-    {
-        HorizontalContentAlignment = HorizontalAlignment.Stretch,
-        VerticalContentAlignment = VerticalAlignment.Stretch
-    };
-    private readonly StackPanel charts = new StackPanel { Visibility = Visibility.Collapsed, Margin = new Thickness(0, 0, 0, 5) };
-    private readonly StackPanel essentialRows = new StackPanel();
-    private readonly StackPanel advancedRows = new StackPanel();
+    private TabControl tabs;
+    private StackPanel charts;
+    private StackPanel essentialRows;
+    private StackPanel advancedRows;
+    private ScrollViewer fixedHeader;
     private DockPanel essentialTable;
     private DockPanel advancedTable;
     private bool compactRows;
-    private readonly TextBlock analysisComplete;
-    private readonly TextBlock analysisStatus;
-    private readonly Button analyze;
+    private TextBlock analysisComplete;
+    private TextBlock analysisStatus;
+    private Button analyze;
+    private bool microphoneChangeShown;
     private readonly int windowsBuild;
     private readonly Action<string> openSettings;
     private readonly OptimizationAnalysis.ReadValue readValue;
@@ -46,6 +45,11 @@ internal sealed partial class VisualOptimizationPanel : Grid
     private int measuredProgressVersion;
     private bool measuring;
     private Dictionary<string, OptimizationAnalysis.Result> observations;
+    private readonly Dictionary<string, OptimizationAnalysis.Result> settingsObservations =
+        new Dictionary<string, OptimizationAnalysis.Result>();
+    private readonly Dictionary<string, string> locatedDetails = new Dictionary<string, string>();
+    private OptimizationAnalysis.PowerMode? powerModeAc;
+    private OptimizationAnalysis.PowerMode? powerModeDc;
     private Window hostWindow;
     private readonly DispatcherTimer settingsPoll = new DispatcherTimer { Interval = TimeSpan.FromSeconds(2) };
     private SettingsVisit settingsVisit;
@@ -83,24 +87,7 @@ internal sealed partial class VisualOptimizationPanel : Grid
         Margin = new Thickness(12, 6, 12, 8);
         RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
-
-        var header = new Grid();
-        header.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star), MaxWidth = 250 });
-        header.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(3, GridUnitType.Star) });
-        var introduction = new StackPanel { Margin = new Thickness(0, 1, 10, 0) };
-        header.Children.Add(introduction);
-        Grid.SetColumn(charts, 1);
-        header.Children.Add(charts);
-        var fixedHeader = new ScrollViewer
-        {
-            Content = new Border
-            {
-                Child = header, BorderBrush = WinPreserveTheme.Line, BorderThickness = new Thickness(1),
-                Background = WinPreserveTheme.Panel, CornerRadius = new CornerRadius(10), Padding = new Thickness(12, 9, 12, 7)
-            },
-            VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
-            HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled
-        };
+        BuildView(0);
         SizeChanged += delegate
         {
             fixedHeader.MaxHeight = Math.Max(0, ActualHeight - 85);
@@ -111,6 +98,64 @@ internal sealed partial class VisualOptimizationPanel : Grid
                 RefreshRows();
             }
         };
+        settingsPoll.Tick += ObserveSettingsScreen;
+        Loaded += delegate
+        {
+            hostWindow = Window.GetWindow(this);
+            if (hostWindow != null) hostWindow.Activated += ReturnedFromSettings;
+        };
+        Unloaded += delegate
+        {
+            if (guide != null) guide.Close();
+            if (hostWindow != null) hostWindow.Activated -= ReturnedFromSettings;
+            hostWindow = null;
+            settingsPoll.Stop();
+            settingsVisit = null;
+        };
+    }
+
+    internal void Relocalize()
+    {
+        int selected = Math.Max(0, tabs.SelectedIndex);
+        double essentialOffset = ((ScrollViewer)essentialTable.Children[1]).VerticalOffset;
+        double advancedOffset = ((ScrollViewer)advancedTable.Children[1]).VerticalOffset;
+        BuildView(selected);
+        ((ScrollViewer)essentialTable.Children[1]).ScrollToVerticalOffset(essentialOffset);
+        ((ScrollViewer)advancedTable.Children[1]).ScrollToVerticalOffset(advancedOffset);
+    }
+
+    private void BuildView(int selectedTab)
+    {
+        Children.Clear();
+        tabs = new TabControl
+        {
+            HorizontalContentAlignment = HorizontalAlignment.Stretch,
+            VerticalContentAlignment = VerticalAlignment.Stretch,
+            IsEnabled = !restoringSettingsHistory
+        };
+        charts = new StackPanel { Visibility = Visibility.Collapsed, Margin = new Thickness(0, 0, 0, 5) };
+        chartCards = null;
+        essentialRows = new StackPanel();
+        advancedRows = new StackPanel();
+
+        var header = new Grid();
+        header.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star), MaxWidth = 250 });
+        header.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(3, GridUnitType.Star) });
+        var introduction = new StackPanel { Margin = new Thickness(0, 1, 10, 0) };
+        header.Children.Add(introduction);
+        Grid.SetColumn(charts, 1);
+        header.Children.Add(charts);
+        fixedHeader = new ScrollViewer
+        {
+            Content = new Border
+            {
+                Child = header, BorderBrush = WinPreserveTheme.Line, BorderThickness = new Thickness(1),
+                Background = WinPreserveTheme.Panel, CornerRadius = new CornerRadius(10), Padding = new Thickness(12, 9, 12, 7)
+            },
+            VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+            HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled
+        };
+        if (ActualHeight > 0) fixedHeader.MaxHeight = Math.Max(0, ActualHeight - 85);
         Children.Add(fixedHeader);
 
         var title = Text(Strings.Get("Optimización del sistema"));
@@ -125,10 +170,12 @@ internal sealed partial class VisualOptimizationPanel : Grid
         introduction.Children.Add(explanation);
 
         analyze = Button("▶  " + Strings.Get("Analizar equipo"));
+        analyze.IsEnabled = !measuring;
         WinPreserveTheme.StyleButton(analyze, primary: true);
         analyze.HorizontalAlignment = HorizontalAlignment.Left;
         analyze.Click += async delegate { await Analyze(); };
         introduction.Children.Add(analyze);
+        AddSettingsVerification(introduction);
         analysisComplete = Text(Local("✓  Análisis completado.", "✓  Analysis complete."));
         analysisComplete.FontWeight = FontWeights.SemiBold;
         analysisComplete.Foreground = Green;
@@ -149,27 +196,29 @@ internal sealed partial class VisualOptimizationPanel : Grid
             VerticalContentAlignment = VerticalAlignment.Stretch });
         tabs.Items.Add(new TabItem { Header = Local("Avanzadas", "Advanced"), Content = advancedTable,
             VerticalContentAlignment = VerticalAlignment.Stretch });
+        tabs.Items.Add(GuidedTab());
+        tabs.Items.Add(SettingsHistoryTab());
+        tabs.SelectedIndex = selectedTab;
         Grid.SetRow(tabs, 1);
         Children.Add(tabs);
-        settingsPoll.Tick += ObserveSettingsScreen;
-        Loaded += delegate
-        {
-            hostWindow = Window.GetWindow(this);
-            if (hostWindow != null) hostWindow.Activated += ReturnedFromSettings;
-        };
-        Unloaded += delegate
-        {
-            if (hostWindow != null) hostWindow.Activated -= ReturnedFromSettings;
-            hostWindow = null;
-            settingsPoll.Stop();
-            settingsVisit = null;
-        };
         RefreshRows();
+        if (observations != null) RenderAnalysisSummary();
+        if (measurements.Count > 0)
+        {
+            if (measurements.Count >= 2) comparisonNote.Visibility = Visibility.Visible;
+            DrawCharts();
+        }
     }
 
     private async Task Analyze()
     {
         observations = ReadSettingsSnapshot();
+        foreach (var observation in observations)
+            if (observation.Value != OptimizationAnalysis.Result.Unknown)
+            {
+                settingsObservations.Remove(observation.Key);
+                locatedDetails.Remove(observation.Key);
+            }
         TrackSubsettingChanges();
         var microphone = ReadMicrophonePermissions();
         bool microphoneChanged = OptimizationAnalysis.MicrophonePermissionsChanged(lastMicrophonePermissions, microphone);
@@ -188,8 +237,8 @@ internal sealed partial class VisualOptimizationPanel : Grid
     private void ShowMicrophoneChange()
     {
         progressVersion++;
-        analysisStatus.Text += "\n" + Local("Cambios en permisos de micrófono por aplicación.",
-            "Microphone app permissions changed.");
+        microphoneChangeShown = true;
+        RenderAnalysisSummary();
     }
 
     private async Task UpdateCharts()
@@ -263,13 +312,22 @@ internal sealed partial class VisualOptimizationPanel : Grid
 
     private void ShowAnalysisSummary()
     {
+        microphoneChangeShown = false;
+        RenderAnalysisSummary();
+    }
+
+    private void RenderAnalysisSummary()
+    {
         analysisComplete.Visibility = Visibility.Visible;
         int confirmed = 0;
         foreach (var result in observations.Values)
-            if (result == OptimizationAnalysis.Result.Optimized || result == OptimizationAnalysis.Result.Optimizable)
+            if (IsResolved(result) || result == OptimizationAnalysis.Result.Observed)
                 confirmed++;
         analysisStatus.Text = string.Format(Local("Estado determinado en {0} de {1} ajustes.",
-            "Status determined for {0} of {1} settings."), confirmed, Options.Length);
+            "Status determined for {0} of {1} settings."), confirmed, Options.Count(SupportsAnalysis));
+        if (microphoneChangeShown)
+            analysisStatus.Text += "\n" + Local("Cambios en permisos de micrófono por aplicación.",
+                "Microphone app permissions changed.");
     }
 
     private void RefreshRows()
@@ -280,10 +338,27 @@ internal sealed partial class VisualOptimizationPanel : Grid
         advancedTable.Children.Insert(0, TableHeading());
         essentialRows.Children.Clear();
         advancedRows.Children.Clear();
-        foreach (Option option in Options)
+        foreach (Option option in Options.Where(option => !option.ReferenceOnly))
         {
-            var group = option.Impact == null ? essentialRows : advancedRows;
+            var group = option.Advanced ? advancedRows : essentialRows;
             group.Children.Add(CreateRow(option));
+        }
+        if (windowsBuild < 22000) return;
+        var additions = Options.Where(option => option.ReferenceOnly);
+        foreach (var option in additions.Where(option => !option.Advanced))
+            essentialRows.Children.Add(CreateRow(option));
+        foreach (var group in additions.Where(option => option.Advanced).GroupBy(option =>
+            option.Reference.Path.Split('>').Skip(1).First().Trim()))
+        {
+            var heading = Text(group.Key);
+            heading.FontWeight = FontWeights.SemiBold;
+            heading.Foreground = WinPreserveTheme.BlueInk;
+            advancedRows.Children.Add(new Border
+            {
+                Background = WinPreserveTheme.TableHeader, Padding = new Thickness(9, 6, 9, 6), Child = heading
+            });
+            foreach (var option in group)
+                advancedRows.Children.Add(CreateRow(option));
         }
     }
 
@@ -335,26 +410,26 @@ internal sealed partial class VisualOptimizationPanel : Grid
     private Border CreateRow(Option option)
     {
         string name = Local(option.Name, option.NameEn);
-        var display = OptionDisplays[option.Id];
-        string description = Local(display.Description, display.DescriptionEn);
+        OptionDisplay display;
+        string description = OptionDisplays.TryGetValue(option.Id, out display)
+            ? Local(display.Description, display.DescriptionEn)
+            : Local(option.Reference.Description, ReferenceAction(option.Reference.Action));
         var result = observations == null ? OptimizationAnalysis.Result.Unknown : observations[option.Id];
+        var screenResult = OptimizationAnalysis.Result.Unknown;
+        bool fromSettings = (result == OptimizationAnalysis.Result.Unknown || IsResolved(result)) &&
+            settingsObservations.TryGetValue(option.Id, out screenResult);
+        if (fromSettings) result = screenResult;
         bool optimized = result == OptimizationAnalysis.Result.Optimized;
         bool optimizable = result == OptimizationAnalysis.Result.Optimizable;
         var row = TableColumns();
-        var identity = new DockPanel { Margin = new Thickness(0, 0, 7, 0), VerticalAlignment = VerticalAlignment.Center };
-        var icon = Text(display.Icon);
-        icon.FontFamily = new FontFamily("Segoe MDL2 Assets");
-        icon.Foreground = WinPreserveTheme.BlueInk;
-        icon.FontSize = 15;
-        icon.Width = 26;
-        icon.VerticalAlignment = VerticalAlignment.Center;
-        identity.Children.Add(icon);
-        var title = Text(name);
-        title.FontWeight = FontWeights.SemiBold;
-        identity.Children.Add(title);
-        row.Children.Add(identity);
+        row.Children.Add(OptionIdentity(option));
 
-        var badge = Text(optimized ? Local("Optimizada", "Optimized") :
+        bool missingEdge = result == OptimizationAnalysis.Result.Unavailable && option.Id.StartsWith("edge-", StringComparison.Ordinal);
+        bool syncDisabled = result == OptimizationAnalysis.Result.Unavailable && option.Id == "clipboard-manual-sync";
+        var badge = Text(missingEdge ? Local("Edge no detectado", "Edge not detected") :
+            syncDisabled ? Local("Sincronización desactivada", "Sync is off") :
+            result == OptimizationAnalysis.Result.Unknown && !SupportsAnalysis(option)
+            ? Local("Por comprobar", "To be verified") : optimized ? Local("Optimizada", "Optimized") :
             optimizable ? Local("Optimizable", "Can be optimized") : StatusLabel(result));
         var stateInk = optimized ? Green : optimizable ? Copper : Muted;
         badge.Foreground = stateInk;
@@ -373,6 +448,13 @@ internal sealed partial class VisualOptimizationPanel : Grid
             Background = optimized ? GreenBackground : optimizable ? CopperBackground : WinPreserveTheme.TableHeader,
             Padding = new Thickness(6, 2, 6, 2), MaxWidth = 135
         };
+        string locatedDetail;
+        if (fromSettings && locatedDetails.TryGetValue(option.Id, out locatedDetail))
+            seal.ToolTip = locatedDetail;
+        else if (option.Id == "power-mode" && result == OptimizationAnalysis.Result.Observed)
+            seal.ToolTip = PowerModeDescription();
+        else if (fromSettings)
+            seal.ToolTip = Local("Última comprobación en Configuración.", "Last checked in Settings.");
         Grid.SetColumn(seal, 1);
         row.Children.Add(seal);
 
@@ -388,38 +470,56 @@ internal sealed partial class VisualOptimizationPanel : Grid
         }
 
         var actions = new WrapPanel { VerticalAlignment = VerticalAlignment.Center };
-        var optimize = RowButton(Local("Optimizar", "Optimize"), name);
-        WinPreserveTheme.HighlightRowButton(optimize, blue: true);
-        optimize.IsEnabled = false;
-        ToolTipService.SetShowOnDisabled(optimize, true);
-        optimize.ToolTip = Local("Para cambiar el ajuste, usa Configuración.", "To change the setting, use Settings.");
-        actions.Children.Add(optimize);
-
-        var settings = RowButton(Local("Configuración", "Settings"), name);
-        WinPreserveTheme.HighlightRowButton(settings);
-        settings.Click += delegate { Navigate(option, name, checkOnReturn: true); };
-        actions.Children.Add(settings);
-
-        if (observations != null && (result == OptimizationAnalysis.Result.Unknown ||
-            (option.Id == "tips" && IsResolved(result))) && OptimizationScreenReader.Supports(option.Id))
+        if (!option.ReferenceOnly)
         {
-            var verify = RowButton(Local("Leer en pantalla", "Read on screen"), name);
-            WinPreserveTheme.HighlightRowButton(verify);
-            verify.Click += async delegate { await VerifyOnScreen(option, name); };
-            actions.Children.Add(verify);
+            var optimize = RowButton(Local("Optimizar", "Optimize"), name);
+            WinPreserveTheme.HighlightRowButton(optimize, blue: true);
+            optimize.IsEnabled = false;
+            ToolTipService.SetShowOnDisabled(optimize, true);
+            optimize.ToolTip = Local("Para cambiar el ajuste, usa Configuración.", "To change the setting, use Settings.");
+            actions.Children.Add(optimize);
         }
-        else
+
+        if (!string.IsNullOrEmpty(option.LocatePage))
         {
-            var restore = RowButton(Local("Restaurar", "Restore"), name);
-            restore.IsEnabled = false;
-            actions.Children.Add(restore);
+            var settings = RowButton(Local("Configuración", "Settings"), name);
+            settings.IsEnabled = !missingEdge;
+            WinPreserveTheme.HighlightRowButton(settings);
+            settings.Click += delegate
+            {
+                if (windowsBuild >= 22000 &&
+                    (option.LocatorReference != null || OptimizationScreenReader.Supports(option.Id)))
+                    OpenGuide(new[] { option }, locateOnly: true);
+                else
+                    Navigate(option, name, checkOnReturn: true);
+            };
+            actions.Children.Add(settings);
+        }
+
+        if (!option.ReferenceOnly)
+        {
+            if (observations != null && (result == OptimizationAnalysis.Result.Unknown ||
+                (option.Id == "tips" && IsResolved(result))) && OptimizationScreenReader.Supports(option.Id))
+            {
+                var verify = RowButton(Local("Leer en pantalla", "Read on screen"), name);
+                WinPreserveTheme.HighlightRowButton(verify);
+                verify.Click += async delegate { await VerifyOnScreen(option, name); };
+                actions.Children.Add(verify);
+            }
+            else
+            {
+                var restore = RowButton(Local("Restaurar", "Restore"), name);
+                restore.IsEnabled = false;
+                actions.Children.Add(restore);
+            }
         }
         var info = RowButton("ⓘ", name);
         AutomationProperties.SetName(info, Local("Información", "Information") + " · " + name);
         info.ToolTip = description;
         info.Click += delegate
         {
-            string message = option.Impact == null ? description : description + "\n\n" + Local(option.Impact, option.ImpactEn);
+            string message = option.Reference != null ? ReferenceDetails(option.Reference) :
+                option.Impact == null ? description : description + "\n\n" + Local(option.Impact, option.ImpactEn);
             MessageBox.Show(message, name, MessageBoxButton.OK, MessageBoxImage.Information);
         };
         info.Background = Brushes.Transparent;
@@ -485,10 +585,11 @@ internal sealed partial class VisualOptimizationPanel : Grid
 
     private string StatusLabel(OptimizationAnalysis.Result result)
     {
-        if (observations == null) return Local("Sin analizar", "Not analyzed");
+        if (result == OptimizationAnalysis.Result.Observed) return Local("Verificada", "Verified");
         if (result == OptimizationAnalysis.Result.Managed) return Local("Con directiva", "Policy detected");
         if (result == OptimizationAnalysis.Result.Unavailable) return Local("Lectura no disponible", "Read unavailable");
         if (result == OptimizationAnalysis.Result.PerApp) return Local("Se configura por aplicación", "Configured per app");
+        if (observations == null) return Local("Sin analizar", "Not analyzed");
         return Local("No verificado", "Unverified");
     }
 
@@ -521,7 +622,7 @@ internal sealed partial class VisualOptimizationPanel : Grid
 
     private async void ReturnedFromSettings(object sender, EventArgs args)
     {
-        await FinishSettingsVisit();
+        if (guide == null) await FinishSettingsVisit();
     }
 
     private async Task FinishSettingsVisit()
@@ -605,6 +706,15 @@ internal sealed partial class VisualOptimizationPanel : Grid
 
     private OptimizationAnalysis.Result ReadSetting(Option option)
     {
+        if (option.AppScoped) return OptimizationAnalysis.Result.PerApp;
+        if (!SupportsAnalysis(option)) return OptimizationAnalysis.Result.Unknown;
+        if (option.Id == "power-mode")
+        {
+            powerModeAc = OptimizationAnalysis.ConfiguredPowerMode(false);
+            powerModeDc = OptimizationAnalysis.ConfiguredPowerMode(true);
+            return powerModeAc.HasValue || powerModeDc.HasValue
+                ? OptimizationAnalysis.Result.Observed : OptimizationAnalysis.Result.Unknown;
+        }
         var result = OptimizationAnalysis.Observe(option.Id, windowsBuild, readValue);
         if (option.Id != "tips")
             return result;
@@ -612,6 +722,52 @@ internal sealed partial class VisualOptimizationPanel : Grid
             return lastTipsScreenState.Value;
         lastTipsScreenState = null;
         return result;
+    }
+
+    private bool SupportsAnalysis(Option option)
+    {
+        return !option.ReferenceOnly || (windowsBuild >= 22000 && OptimizationAnalysis.SupportsSystemPreference(option.Id));
+    }
+
+    private void RecordLocatedState(Option option, bool? optimal, bool refresh = true)
+    {
+        // These rows represent a group of settings. A single control only verifies its own scope.
+        if (!optimal.HasValue || option.AlternateLocator != null ||
+            (option.Id == "settings-recommendations" && windowsBuild < 26100))
+            return;
+        var direct = ReadSetting(option);
+        if (direct != OptimizationAnalysis.Result.Unknown && !IsResolved(direct))
+            return;
+        settingsObservations[option.Id] = optimal.Value
+            ? OptimizationAnalysis.Result.Optimized : OptimizationAnalysis.Result.Optimizable;
+        locatedDetails.Remove(option.Id);
+        if (refresh) RefreshRows();
+    }
+
+    private void RecordLocatedDetail(Option option, string detail, bool refresh = true)
+    {
+        if (string.IsNullOrEmpty(detail) || ReadSetting(option) != OptimizationAnalysis.Result.Unknown) return;
+        settingsObservations[option.Id] = OptimizationAnalysis.Result.Observed;
+        locatedDetails[option.Id] = detail;
+        if (refresh) RefreshRows();
+    }
+
+    private string PowerModeDescription()
+    {
+        var modes = new List<string>();
+        if (powerModeAc.HasValue) modes.Add(Local("Con corriente · ", "Plugged in · ") + PowerModeName(powerModeAc.Value));
+        if (powerModeDc.HasValue) modes.Add(Local("Configuración para batería · ", "Configured for battery · ") + PowerModeName(powerModeDc.Value));
+        return string.Join("\n", modes);
+    }
+
+    private static string PowerModeName(OptimizationAnalysis.PowerMode mode)
+    {
+        switch (mode)
+        {
+            case OptimizationAnalysis.PowerMode.Efficiency: return Local("Mejor eficiencia energética", "Best power efficiency");
+            case OptimizationAnalysis.PowerMode.Performance: return Local("Mejor rendimiento", "Best performance");
+            default: return Local("Equilibrado", "Balanced");
+        }
     }
 
     private void RecordTipsScreenState(OptimizationAnalysis.Result registry, OptimizationAnalysis.Result screen)
@@ -627,6 +783,7 @@ internal sealed partial class VisualOptimizationPanel : Grid
 
     private void Navigate(Option option, string name, bool checkOnReturn = false)
     {
+        if (verifyingSettingsPages || restoringSettingsHistory) return;
         string page = option.Settings;
         string guidance = null;
         switch (option.Id)
@@ -657,16 +814,7 @@ internal sealed partial class VisualOptimizationPanel : Grid
 
         var previousVisit = settingsVisit;
         bool beginVisit = checkOnReturn && observations != null;
-        if (beginVisit)
-        {
-            settingsVisit = new SettingsVisit
-            {
-                Before = ReadSettingsSnapshot(),
-                SubsettingsBefore = OptimizationAnalysis.ObserveSubsettings(windowsBuild, readValue),
-                MicrophoneBefore = ReadMicrophonePermissions(),
-                ScreenPollingEnds = DateTime.UtcNow.AddMinutes(5)
-            };
-        }
+        if (beginVisit) BeginSettingsVisit();
 
         try
         {
@@ -682,11 +830,28 @@ internal sealed partial class VisualOptimizationPanel : Grid
         }
     }
 
+    private void BeginSettingsVisit()
+    {
+        settingsVisit = new SettingsVisit
+        {
+            Before = ReadSettingsSnapshot(),
+            SubsettingsBefore = OptimizationAnalysis.ObserveSubsettings(windowsBuild, readValue),
+            MicrophoneBefore = ReadMicrophonePermissions(),
+            ScreenPollingEnds = DateTime.UtcNow.AddMinutes(5)
+        };
+    }
+
     private static void OpenSettings(string destination)
     {
-        var launch = destination.StartsWith("edge://", StringComparison.Ordinal)
-            ? new ProcessStartInfo("msedge.exe", destination)
-            : new ProcessStartInfo(destination);
+        ProcessStartInfo launch;
+        if (destination.StartsWith("edge://", StringComparison.Ordinal))
+        {
+            string executable = OptimizationAnalysis.EdgeExecutable(OptimizationAnalysis.ReadRegistryValue);
+            if (executable == null) throw new Win32Exception(2);
+            launch = new ProcessStartInfo(executable, "--new-window " + destination);
+        }
+        else
+            launch = new ProcessStartInfo(destination);
         launch.UseShellExecute = true;
         Process.Start(launch);
     }
@@ -694,6 +859,23 @@ internal sealed partial class VisualOptimizationPanel : Grid
     private static string Local(string spanish, string english)
     {
         return Strings.Language == "es" ? spanish : english;
+    }
+
+    private static DockPanel OptionIdentity(Option option)
+    {
+        var identity = new DockPanel { Margin = new Thickness(0, 0, 7, 0), VerticalAlignment = VerticalAlignment.Center };
+        OptionDisplay display;
+        var icon = Text(OptionDisplays.TryGetValue(option.Id, out display) ? display.Icon : "\uE713");
+        icon.FontFamily = new FontFamily("Segoe MDL2 Assets");
+        icon.Foreground = WinPreserveTheme.BlueInk;
+        icon.FontSize = 15;
+        icon.Width = 26;
+        icon.VerticalAlignment = VerticalAlignment.Center;
+        identity.Children.Add(icon);
+        var title = Text(Local(option.Name, option.NameEn));
+        title.FontWeight = FontWeights.SemiBold;
+        identity.Children.Add(title);
+        return identity;
     }
 
     private static TextBlock Text(string text)

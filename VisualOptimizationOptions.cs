@@ -1,5 +1,27 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Web.Script.Serialization;
+
 internal sealed partial class VisualOptimizationPanel
 {
+    public sealed class SettingReference
+    {
+        public string Id { get; set; }
+        public string Name { get; set; }
+        public string Variant { get; set; }
+        public string Description { get; set; }
+        public string Benefit { get; set; }
+        public string Impact { get; set; }
+        public string Action { get; set; }
+        public string Path { get; set; }
+        public string Page { get; set; }
+        public string AutomationId { get; set; }
+        public string Compatibility { get; set; }
+        public bool Essential { get; set; }
+    }
+
     private sealed class Option
     {
         public readonly string Id;
@@ -8,6 +30,27 @@ internal sealed partial class VisualOptimizationPanel
         public readonly string Settings;
         public readonly string Impact;
         public readonly string ImpactEn;
+        public SettingReference Reference;
+        public SettingReference AlternateLocator;
+        public bool ReferenceOnly;
+        public bool AppScoped
+        {
+            get
+            {
+                return Id == "startup-apps" || Id == "per-app-background" ||
+                    (Reference != null && Reference.Action == "Restringir por aplicación");
+            }
+        }
+        public bool Advanced { get { return ReferenceOnly ? !Reference.Essential : Impact != null; } }
+        public SettingReference LocatorReference { get { return Reference ?? AlternateLocator; } }
+        public string LocatePage
+        {
+            get
+            {
+                var locator = LocatorReference;
+                return locator != null && !string.IsNullOrEmpty(locator.Page) ? locator.Page : Settings;
+            }
+        }
 
         public Option(string id, string name, string nameEn, string settings,
             string impact = null, string impactEn = null)
@@ -21,7 +64,7 @@ internal sealed partial class VisualOptimizationPanel
         }
     }
 
-    private static readonly Option[] Options =
+    private static readonly Option[] Options = WithReferences(new[]
     {
         new Option("optional-diagnostics", "Datos de diagnóstico opcionales", "Optional diagnostic data", "privacy-feedback"),
         new Option("typing-samples", "Envío de muestras de escritura", "Send typing samples", "privacy-feedback"),
@@ -53,5 +96,75 @@ internal sealed partial class VisualOptimizationPanel
         new Option("edge-startup", "Precarga de Edge", "Edge startup boost", "edge://settings/system/manageSystem", "Edge podría tardar más en abrirse.", "Edge could take longer to open."),
         new Option("edge-background", "Ejecución de Edge después de cerrarlo", "Keep Edge running after closing", "edge://settings/system/manageSystem", "Las extensiones y aplicaciones web de Edge podrían dejar de funcionar al cerrar la última ventana.", "Edge extensions and web apps could stop running when the last window closes."),
         new Option("cloud-downloads", "Descargas automáticas de archivos en la nube", "Automatic cloud file downloads", "privacy-automaticfiledownloads", "Las aplicaciones afectadas podrían dejar de descargar archivos solo en línea de forma automática.", "Affected apps could stop automatically downloading online-only files."),
-    };
+    });
+
+    private static Option[] WithReferences(Option[] existing)
+    {
+        var result = new List<Option>(existing);
+        using (var stream = typeof(VisualOptimizationPanel).Assembly.GetManifestResourceStream("windows-settings.json"))
+        using (var reader = new StreamReader(stream))
+        {
+            var references = new JavaScriptSerializer().Deserialize<SettingReference[]>(reader.ReadToEnd());
+            foreach (var reference in references)
+            {
+                var match = existing.FirstOrDefault(option => option.Id == reference.Id);
+                if (match != null)
+                {
+                    match.Reference = reference;
+                    continue;
+                }
+
+                result.Add(new Option(reference.Id, reference.Name, reference.Name, reference.Page)
+                {
+                    Reference = reference,
+                    ReferenceOnly = true
+                });
+            }
+            foreach (var pair in new Dictionary<string, string>
+            {
+                { "microphone", "microphone-device" },
+                { "camera", "camera-device" },
+                { "location", "location-services" }
+            })
+                existing.First(option => option.Id == pair.Key).AlternateLocator =
+                    references.First(reference => reference.Id == pair.Value);
+        }
+        return result.ToArray();
+    }
+
+    private static string ReferenceAction(string action)
+    {
+        switch (action)
+        {
+            case "Off": return Local("Desactivar", "Off");
+            case "On": return Local("Activar", "On");
+            case "Never": return Local("Nunca", "Never");
+            case "Reducir": return Local("Reducir", "Reduce");
+            case "Seleccionar": return Local("Seleccionar esta opción", "Select this option");
+            case "Restringir por aplicación": return Local(action, "Restrict per app");
+            case "Desactivar selectivamente": return Local(action, "Disable selectively");
+            case "Personalizar ubicaciones": return Local(action, "Customize indexed locations");
+            case "Personalizar preferentemente": return Local(action, "Prefer custom settings");
+            case "Según usuario": return Local(action, "Depends on your priorities");
+            case "Según equipo": return Local(action, "Depends on your hardware");
+            case "Desactivar categorías elegidas": return Local(action, "Turn off selected categories");
+            default: return action;
+        }
+    }
+
+    private static string ReferenceDetails(SettingReference reference)
+    {
+        var details = new List<string>();
+        if (Strings.Language == "es")
+        {
+            details.Add(reference.Description);
+            details.Add("Ventaja esperada · " + reference.Benefit);
+            details.Add("Qué puedes perder · " + reference.Impact);
+            if (!string.IsNullOrEmpty(reference.Compatibility))
+                details.Add(reference.Compatibility);
+        }
+        details.Add(Local("Cambio a considerar · ", "Change to consider · ") + ReferenceAction(reference.Action));
+        details.Add(reference.Path);
+        return string.Join("\n\n", details);
+    }
 }

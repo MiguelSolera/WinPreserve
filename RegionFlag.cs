@@ -1,4 +1,3 @@
-using System.Globalization;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
@@ -7,9 +6,10 @@ using System.Windows.Shapes;
 
 internal static class RegionFlag
 {
-    public static FrameworkElement Create(RegionInfo region)
+    public static FrameworkElement Create(string language)
     {
-        string code = region.TwoLetterISORegionName;
+        bool spanish = language == "es";
+        string code = spanish ? "ES" : "GB";
         var canvas = new Canvas { Width = 24, Height = 16, ClipToBounds = true };
         FrameworkElement flag = canvas;
         switch (code)
@@ -54,7 +54,7 @@ internal static class RegionFlag
             BorderBrush = Brushes.Gainsboro,
             BorderThickness = new Thickness(1),
             Padding = new Thickness(2),
-            ToolTip = string.Format(Strings.Get("Región del sistema: {0}"), Strings.Language == "en" ? region.EnglishName : region.NativeName)
+            ToolTip = spanish ? "Español" : "English"
         };
         AutomationProperties.SetName(badge, (string)badge.ToolTip);
         return badge;

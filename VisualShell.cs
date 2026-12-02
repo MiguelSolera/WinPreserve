@@ -16,6 +16,7 @@ internal sealed class ReportWindow : Window
     private static readonly Brush Muted = Brushes.DimGray;
     private static readonly Brush Line = Brushes.Gainsboro;
     private ContentControl body;
+    private Grid shell;
     private Button info;
     private TabControl dashboard;
     private readonly DispatcherTimer newsTimer = new DispatcherTimer { Interval = TimeSpan.FromHours(1) };
@@ -70,17 +71,8 @@ internal sealed class ReportWindow : Window
 
     private void BuildPage(bool showAbout, bool focusLanguage = false)
     {
-        int selectedTab = dashboard == null ? 0 : dashboard.SelectedIndex;
         int build;
         string windows = Scan.WindowsLabel(out build);
-        var page = new Grid();
-        page.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-        page.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
-        body = new ContentControl
-        {
-            HorizontalContentAlignment = HorizontalAlignment.Stretch,
-            VerticalContentAlignment = VerticalAlignment.Stretch
-        };
         info = Button("ⓘ");
         var languageControls = LanguageControls();
         var header = new Grid { Margin = new Thickness(0, 0, 0, 13) };
@@ -129,38 +121,54 @@ internal sealed class ReportWindow : Window
             Grid.SetColumnSpan(brand, compact ? 2 : 1);
             controls.Margin = new Thickness(0, compact ? 4 : 0, 0, 0);
         };
-        page.Children.Add(new Border
+        var headerFrame = new Border
         {
             Child = header, Padding = new Thickness(16, 8, 14, 0),
             CornerRadius = new CornerRadius(11, 11, 0, 0),
             Background = new LinearGradientBrush((Color)ColorConverter.ConvertFromString("#064665"),
                 (Color)ColorConverter.ConvertFromString("#002D49"), 0)
-        });
+        };
 
-        dashboard = new TabControl { HorizontalContentAlignment = HorizontalAlignment.Stretch, VerticalContentAlignment = VerticalAlignment.Stretch };
-        WinPreserveTheme.StyleTabs(dashboard);
-        dashboard.Items.Add(new TabItem
+        var features = new ScrollViewer { Content = BuildFeatures(build), VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
+        if (shell == null)
         {
-            Header = HeaderIcon("\uE80A", Strings.Get("Funcionalidades"), WinPreserveTheme.BlueInk, 12),
-            Content = new ScrollViewer { Content = BuildFeatures(build), VerticalScrollBarVisibility = ScrollBarVisibility.Auto },
-            VerticalContentAlignment = VerticalAlignment.Stretch
-        });
-        dashboard.Items.Add(new TabItem
+            shell = new Grid();
+            shell.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            shell.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+            dashboard = new TabControl { HorizontalContentAlignment = HorizontalAlignment.Stretch, VerticalContentAlignment = VerticalAlignment.Stretch };
+            WinPreserveTheme.StyleTabs(dashboard);
+            dashboard.Items.Add(new TabItem
+            {
+                Content = features, VerticalContentAlignment = VerticalAlignment.Stretch
+            });
+            dashboard.Items.Add(new TabItem
+            {
+                Content = new VisualOptimizationPanel(build), VerticalContentAlignment = VerticalAlignment.Stretch
+            });
+            dashboard.SelectedIndex = 0;
+            body = new ContentControl
+            {
+                Content = dashboard, Margin = new Thickness(8, 6, 8, 7),
+                HorizontalContentAlignment = HorizontalAlignment.Stretch, VerticalContentAlignment = VerticalAlignment.Stretch
+            };
+            Grid.SetRow(body, 1);
+            shell.Children.Add(headerFrame);
+            shell.Children.Add(body);
+            var frame = Card(shell);
+            frame.Margin = new Thickness(8);
+            frame.Padding = new Thickness(0);
+            frame.Background = WinPreserveTheme.Panel;
+            Content = frame;
+        }
+        else
         {
-            Header = HeaderIcon("\uE713", Strings.Get("Optimización"), WinPreserveTheme.BlueInk, 12),
-            Content = new VisualOptimizationPanel(build),
-            VerticalContentAlignment = VerticalAlignment.Stretch
-        });
-        dashboard.SelectedIndex = selectedTab;
-        body.Content = dashboard;
-        body.Margin = new Thickness(8, 6, 8, 7);
-        Grid.SetRow(body, 1);
-        page.Children.Add(body);
-        var frame = Card(page);
-        frame.Margin = new Thickness(8);
-        frame.Padding = new Thickness(0);
-        frame.Background = WinPreserveTheme.Panel;
-        Content = frame;
+            shell.Children.RemoveAt(0);
+            shell.Children.Insert(0, headerFrame);
+            ((TabItem)dashboard.Items[0]).Content = features;
+            ((VisualOptimizationPanel)((TabItem)dashboard.Items[1]).Content).Relocalize();
+        }
+        ((TabItem)dashboard.Items[0]).Header = HeaderIcon("\uE80A", Strings.Get("Funcionalidades"), WinPreserveTheme.BlueInk, 12);
+        ((TabItem)dashboard.Items[1]).Header = HeaderIcon("\uE713", Strings.Get("Optimización"), WinPreserveTheme.BlueInk, 12);
         if (showAbout)
             ShowAbout();
         if (focusLanguage)
@@ -195,11 +203,14 @@ internal sealed class ReportWindow : Window
         AutomationProperties.SetName(languages, Strings.Get("Idioma de WinPreserve"));
         languages.SelectionChanged += delegate
         {
-            Strings.Language = languages.SelectedIndex == 0 ? "es" : "en";
+            if (languages.SelectedIndex < 0) return;
+            string language = languages.SelectedIndex == 0 ? "es" : "en";
+            if (language == Strings.Language) return;
+            Strings.Language = language;
             BuildPage(body.Content != dashboard, true);
         };
         controls.Children.Add(languages);
-        controls.Children.Add(RegionFlag.Create(RegionInfo.CurrentRegion));
+        controls.Children.Add(RegionFlag.Create(Strings.Language));
         return controls;
     }
 

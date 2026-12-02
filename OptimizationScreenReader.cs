@@ -104,14 +104,17 @@ internal static class OptimizationScreenReader
         return false;
     }
 
-    private static string[] Labels(string id)
+    internal static string[] Labels(string id)
     {
         switch (id)
         {
+            case "game-capture": return new[] { "Record what happened", "Grabar lo que ha pasado", "Grabar lo que ocurrió", "Grabar lo que ha ocurrido" };
+            case "search-highlights": return new[] { "Show search highlights", "Mostrar los aspectos destacados de búsqueda", "Mostrar contenido destacado de búsqueda" };
             case "tips": return new[]
             {
                 "Get tips and suggestions when using Windows",
                 "Get tips, tricks, and suggestions as you use Windows",
+                "Obtener recomendaciones y sugerencias al usar Windows",
                 "Obtener consejos y sugerencias al usar Windows",
                 "Obtener consejos y sugerencias cuando uso Windows",
                 "Obtener sugerencias y recomendaciones al usar Windows",
